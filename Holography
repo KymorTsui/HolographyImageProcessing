@@ -1,0 +1,2307 @@
+classdef holography < matlab.apps.AppBase 
+    properties (Access = public)
+        % UI Components 
+        UIFigure matlab.ui.Figure 
+        TabGroup matlab.ui.container.TabGroup 
+        PhaseTab matlab.ui.container.Tab 
+        ReconTab matlab.ui.container.Tab 
+        UnwrapTab matlab.ui.container.Tab 
+        
+        % 新增滤波相关属性
+        ApplyFilterCheck matlab.ui.control.CheckBox  
+        FilterIterationsEdit matlab.ui.control.NumericEditField 
+        FilterSizeEdit matlab.ui.control.NumericEditField 
+        FilterButton matlab.ui.control.Button 
+        filtered_phase double % 存储滤波后的相位
+        
+        % 相位分析组件 
+        PhasePanel matlab.ui.container.Panel 
+        LoadRefButton matlab.ui.control.Button 
+        LoadObjButton matlab.ui.control.Button 
+        DrawMaskButton matlab.ui.control.Button 
+        ProcessButton matlab.ui.control.Button 
+        SaveResultsButton matlab.ui.control.Button 
+        BatchProcessButton matlab.ui.control.Button 
+        RefImageAxes matlab.ui.control.UIAxes 
+        ObjImageAxes matlab.ui.control.UIAxes 
+        ResultAxes matlab.ui.control.UIAxes 
+        
+        % 解包裹状态指示灯
+        UnwrapProcessingLamp matlab.ui.control.Lamp
+        
+        % 全息再现组件 
+        ReconPanel matlab.ui.container.Panel 
+        ParamPanel matlab.ui.container.Panel 
+        WavelengthEdit matlab.ui.control.NumericEditField 
+        PixelSizeEdit matlab.ui.control.NumericEditField 
+        MinDistEdit matlab.ui.control.NumericEditField 
+        MaxDistEdit matlab.ui.control.NumericEditField 
+        StepEdit matlab.ui.control.NumericEditField 
+        MagnificationEdit matlab.ui.control.NumericEditField 
+        ReconButton matlab.ui.control.Button 
+        DistanceSlider matlab.ui.control.Slider 
+        ReconAxes matlab.ui.control.UIAxes 
+        ReconPhaseSolvedAxes matlab.ui.control.UIAxes 
+        DistanceLabel matlab.ui.control.Label 
+        ControlPanel matlab.ui.container.Panel 
+        
+        % 相位解包裹组件 
+        UnwrapControlPanel matlab.ui.container.Panel 
+        UnwrapDisplayPanel matlab.ui.container.Panel 
+        UnwrapSingleRadio matlab.ui.control.RadioButton 
+        UnwrapBatchRadio matlab.ui.control.RadioButton 
+        UnwrapSmoothingCheck matlab.ui.control.CheckBox 
+        UnwrapSigmaSlider matlab.ui.control.Slider 
+        UnwrapSigmaText matlab.ui.control.Label 
+        UnwrapAlgorithmDropDown matlab.ui.control.DropDown 
+        UnwrapSelectButton matlab.ui.control.Button 
+        UnwrapProcessButton matlab.ui.control.Button 
+        UnwrapOriginalAxes matlab.ui.control.UIAxes 
+        UnwrapGrayAxes matlab.ui.control.UIAxes 
+        UnwrapUnwrappedAxes matlab.ui.control.UIAxes 
+        UnwrapResultAxes matlab.ui.control.UIAxes 
+        UnwrapStatusLabel matlab.ui.control.Label 
+        UnwrapProgressBar matlab.ui.control.Lamp 
+        
+        % 状态栏 
+        StatusLabel matlab.ui.control.Label 
+         % 新增：特定相位图保存相关属性
+        SavePhasePanel matlab.ui.container.Panel
+        PhaseLayerDropDown matlab.ui.control.DropDown
+        SavePhaseButton matlab.ui.control.Button
+        PhasePreviewAxes matlab.ui.control.UIAxes
+        CurrentPhaseLayer double = 1
+        % 数据存储 
+        ref_img double 
+        obj_img double 
+        mask logical 
+        phi_R double 
+        phi_S double 
+        phase_diff double 
+        recon_amplitude_stack double 
+        recon_complex_stack double 
+        recon_phase_solved_stack double 
+        
+        % 相位解包裹数据
+        % 文件处理相关属性
+        unwrap_files struct % 存储文件信息 
+        unwrap_num_files double = 0 % 文件总数 
+        unwrap_current_file double = 1 % 当前文件索引
+        unwrap_mode char % 'single'或'batch'模式
+        
+        unwrap_apply_smoothing logical 
+        unwrap_sigma double 
+        unwrap_algorithm double 
+        current_dist double 
+        lambda double = 632.8e-9 
+        pixel_size double = 3.45e-6 
+        magnification double = 1.0 
+        
+        % 掩模绘制相关属性 
+        MaskDrawingMethod char {mustBeMember(MaskDrawingMethod,{'circle','ellipse','polygon','rect','none'})} = 'none'
+        MaskROI % 存储ROI对象 
+        
+        % 状态指示灯 
+        PhaseProcessingLamp matlab.ui.control.Lamp  
+        ReconProcessingLamp matlab.ui.control.Lamp 
+        
+        % 新增：取反显示相关属性
+        InvertPhaseButton matlab.ui.control.Button
+        isPhaseInverted logical = false  % 标记是否取反显示
+        currentUnwrappedPhase double % 存储当前解包裹相位数据
+    end 
+    
+    methods (Access = private)
+        % 加载参考图 
+        function loadRefImage(app, ~, ~)
+            [file, path] = uigetfile({'*.tif;*.png;*.jpg;*.bmp', 'Image Files'});
+            if isequal(file, 0); return; end 
+            app.ref_img = imread(fullfile(path, file));
+            if size(app.ref_img, 3) == 3 
+                app.ref_img = rgb2gray(app.ref_img);
+            end 
+            app.ref_img = im2double(app.ref_img);
+            imshow(app.ref_img, [], 'Parent', app.RefImageAxes);
+            title(app.RefImageAxes, '参考图');
+            app.StatusLabel.Text = '参考图加载完成';
+            app.phi_R = []; 
+            setappdata(app.UIFigure, 'last_ref_img_for_phiR', []);
+        end 
+        
+        % 加载样品图 
+        function loadObjImage(app, ~, ~)
+            [file, path] = uigetfile({'*.tif;*.png;*.jpg;*.bmp', 'Image Files'});
+            if isequal(file, 0); return; end 
+            app.obj_img = imread(fullfile(path, file));
+            if size(app.obj_img, 3) == 3 
+                app.obj_img = rgb2gray(app.obj_img);
+            end 
+            app.obj_img = im2double(app.obj_img);
+            imshow(app.obj_img, [], 'Parent', app.ObjImageAxes);
+            title(app.ObjImageAxes, '样品图');
+            app.StatusLabel.Text = '样品图加载完成';
+        end 
+        
+        function drawMask(app, ~, ~)
+            if isempty(app.obj_img) 
+                errordlg('请先加载样品图', '错误'); 
+                return;
+            end 
+            
+            % 创建专用图形窗口 
+            fig = figure('Name', '频谱分析 - 绘制掩膜', 'NumberTitle', 'off');
+            
+            % 计算并显示频谱 
+            obj_fft = fft2(app.obj_img); 
+            obj_fft_shift = fftshift(obj_fft);
+            himg = imshow(log(1 + abs(obj_fft_shift)), []);
+            ax = himg.Parent;  % 获取坐标轴对象 
+            title(ax, '频谱分析 - 绘制掩膜');
+            
+            % 添加形状选择工具栏
+            toolbar = uitoolbar(fig);
+            
+            % 添加各种ROI工具按钮
+            uipushtool(toolbar, 'CData', holography.localCreateCircleIcon(),  ...
+                'TooltipString', '绘制圆形掩膜', ...
+                'ClickedCallback', @(~,~) app.setROIType('circle',  fig, himg));
+            
+            uipushtool(toolbar, 'CData', holography.localCreateEllipseIcon(),  ...
+                'TooltipString', '绘制椭圆掩膜', ...
+                'ClickedCallback', @(~,~) app.setROIType('ellipse',  fig, himg));
+            
+            uipushtool(toolbar, 'CData', holography.localCreatePolygonIcon(),  ...
+                'TooltipString', '绘制多边形掩膜', ...
+                'ClickedCallback', @(~,~) app.setROIType('polygon',  fig, himg));
+            
+            uipushtool(toolbar, 'CData', holography.localCreateRectIcon(),  ...
+                'TooltipString', '绘制矩形掩膜', ...
+                'ClickedCallback', @(~,~) app.setROIType('rect',  fig, himg));
+            
+            % 添加确认按钮
+            uicontrol(fig, 'Style', 'pushbutton', 'String', '确认掩膜', ...
+                'Position', [400 20 100 30], ...
+                'Callback', @(~,~) app.finalizeMask(fig)); 
+            
+            % 添加取消按钮
+            uicontrol(fig, 'Style', 'pushbutton', 'String', '取消', ...
+                'Position', [500 20 100 30], ...
+                'Callback', @(~,~) delete(fig));
+        end
+        
+        function setROIType(app, roiType, fig, himg)
+            % 删除现有的ROI 
+            if ~isempty(app.MaskROI) && isvalid(app.MaskROI)
+                delete(app.MaskROI);
+            end
+            
+            % 获取坐标轴对象 
+            ax = himg.Parent;
+            
+            % 创建新的ROI（修正父级对象为坐标轴）
+            switch roiType 
+                case 'circle'
+                    app.MaskROI = drawcircle(ax, 'Color','r', 'StripeColor','r');
+                case 'ellipse'
+                    app.MaskROI = drawellipse(ax, 'Color','r', 'StripeColor','r');
+                case 'polygon'
+                    app.MaskROI = drawpolygon(ax, 'Color','r', 'StripeColor','r');
+                case 'rect'
+                    app.MaskROI = drawrectangle(ax, 'Color','r', 'StripeColor','r');
+            end
+            
+            % 使ROI与图像交互
+            app.MaskROI.InteractionsAllowed = 'all';
+            bringToFront(app.MaskROI);
+        end 
+        function app = initializeAppFields(app)
+            % 初始化所有必要的字段
+            app.unwrap_files = [];
+            app.unwrap_mode = 'single';
+            app.unwrap_num_files = 0;
+            app.unwrap_current_file = 1;
+            app.unwrap_apply_smoothing = true;
+            app.unwrap_sigma = 1;
+            app.filtered_phase = [];
+            
+            % 相位分析相关字段
+            app.ref_img = [];
+            app.obj_img = [];
+            app.mask = [];
+            app.phi_R = [];
+            app.phi_S = [];
+            app.phase_diff = [];
+            
+            % 全息再现相关字段
+            app.recon_amplitude_stack = [];
+            app.recon_complex_stack = [];
+            app.recon_phase_solved_stack = [];
+            app.current_dist = 0;
+            app.lambda = 632.8e-9;
+            app.pixel_size = 3.45e-6;
+            app.magnification = 1.0;
+            
+            % 掩模绘制相关
+            app.MaskDrawingMethod = 'none';
+            app.MaskROI = [];
+           end 
+        function finalizeMask(app, fig)
+            try
+                if isempty(app.MaskROI) || ~isvalid(app.MaskROI)
+                    errordlg('请先绘制掩膜区域', '错误');
+                    return;
+                end 
+                
+                % 获取图像尺寸
+                imgSize = size(app.obj_img); 
+                
+                % 创建掩膜（确保尺寸匹配） 
+                mask = createMask(app.MaskROI);
+                if any(size(mask) ~= imgSize(1:2))
+                    mask = imresize(mask, imgSize(1:2), 'nearest');
+                end
+                
+                % 保存掩膜 
+                app.mask  = mask;
+                
+                % 显示掩膜
+                imshow(app.mask,  'Parent', app.ResultAxes);
+                title(app.ResultAxes, '滤波掩膜');
+                app.StatusLabel.Text = '滤波掩膜创建完成';
+                
+                % 关闭窗口 
+                delete(fig);
+            catch ME
+                errordlg(sprintf('创建掩膜出错: %s', ME.message),  '错误');
+            end
+        end
+            
+        % 相位求解 
+        function processImages(app, ~, ~)
+            if isempty(app.ref_img)  || isempty(app.obj_img)  || isempty(app.mask) 
+                errordlg('请确保已加载参考图、样品图并创建掩膜', '错误'); 
+                return;
+            end 
+            % 开始处理时设置为红色
+            app.PhaseProcessingLamp.Color = [1 0 0];
+            drawnow;
+            % 确保掩膜是逻辑类型 
+            if ~islogical(app.mask) 
+                app.mask  = app.mask  > 0;
+            end 
+    
+            try 
+                % 计算参考光相位 
+                if isempty(app.phi_R) || ~isequal(app.ref_img, getappdata(app.UIFigure, 'last_ref_img_for_phiR'))
+                    app.StatusLabel.Text = '正在计算参考光相位 (Phi_R)...';
+                    drawnow;
+                    ref_fft = fft2(app.ref_img);
+                    ref_fft_shift = fftshift(ref_fft);
+                    filtered_ref_fft = ref_fft_shift .* app.mask;
+                    ref_complex = ifft2(ifftshift(filtered_ref_fft));
+                    app.phi_R = angle(ref_complex);
+                    setappdata(app.UIFigure, 'last_ref_img_for_phiR', app.ref_img); % Store for check
+                end
+                
+                % 计算样品相位 
+                obj_fft = fft2(app.obj_img);
+                obj_fft_shift = fftshift(obj_fft);
+                filtered_obj_fft = obj_fft_shift .* app.mask;
+                obj_complex = ifft2(ifftshift(filtered_obj_fft));
+                app.phi_S = angle(obj_complex);
+                app.phase_diff = app.phi_S - app.phi_R;
+                app.phase_diff = atan2(sin(app.phase_diff), cos(app.phase_diff)); % Phase unwrapping/normalization
+                
+                % 显示结果 
+                imshow(app.phase_diff,  [-pi pi], 'Parent', app.ResultAxes);
+                title(app.ResultAxes, '相位差'); 
+                app.PhaseProcessingLamp.Color = [0 1 0];
+                app.StatusLabel.Text = '相位分析完成';
+            catch ME 
+                % 出错时保持红色 
+                app.PhaseProcessingLamp.Color = [1 0 0];
+                errordlg(sprintf('相位求解出错: %s', ME.message),  '错误');
+                app.StatusLabel.Text = '相位分析失败';
+            end 
+        end 
+        
+        % 辅助函数：对复数图像进行相位求解 
+        function solved_phase = solvePhaseFromComplexImage(app, complex_image_input)
+            solved_phase = [];
+            if isempty(app.ref_img) || isempty(app.mask)
+                return;
+            end 
+            original_M = size(app.ref_img, 1);
+            original_N = size(app.ref_img, 2);
+            if size(complex_image_input,1) ~= original_M || size(complex_image_input,2) ~= original_N 
+                complex_image_input_resized = imresize(complex_image_input, [original_M, original_N], 'bicubic');
+            else 
+                complex_image_input_resized = complex_image_input;
+            end 
+            if isempty(app.phi_R) || ~isequal(app.ref_img, getappdata(app.UIFigure, 'last_ref_img_for_phiR'))
+                ref_fft = fft2(app.ref_img);
+                ref_fft_shift = fftshift(ref_fft);
+                filtered_ref_fft = ref_fft_shift .* app.mask;
+                ref_complex = ifft2(ifftshift(filtered_ref_fft));
+                app.phi_R = angle(ref_complex);
+                setappdata(app.UIFigure, 'last_ref_img_for_phiR', app.ref_img);
+            end 
+            obj_fft_recon = fft2(complex_image_input_resized);
+            obj_fft_shift_recon = fftshift(obj_fft_recon);
+            if any(size(obj_fft_shift_recon) ~= size(app.mask))
+                warning('Mask size mismatch during reconstructed phase solving. Resizing mask.');
+                current_mask = imresize(app.mask, size(obj_fft_shift_recon), 'nearest');
+            else 
+                current_mask = app.mask;
+            end 
+            filtered_obj_fft_recon = obj_fft_shift_recon .* current_mask;
+            obj_complex_recon = ifft2(ifftshift(filtered_obj_fft_recon));
+            phi_S_recon = angle(obj_complex_recon);
+            phase_diff_recon = phi_S_recon - app.phi_R;
+            solved_phase = atan2(sin(phase_diff_recon), cos(phase_diff_recon));
+            
+            if app.magnification ~= 1.0 && ~isempty(solved_phase)
+                solved_phase = imresize(solved_phase, [round(size(solved_phase,1)*app.magnification), round(size(solved_phase,2)*app.magnification)], 'bicubic');
+            end 
+        end 
+        
+        % 全息再现 
+        function reconHologram(app, ~, ~)
+            % 检查并初始化状态指示灯
+            if ~isprop(app, 'ReconProcessingLamp') || isempty(app.ReconProcessingLamp)
+                % 如果属性不存在或为空，创建它
+                app.ReconProcessingLamp = uilamp(app.ParamPanel, ...
+                    'Position', [300, 20, 20, 20], ...
+                    'Color', [0.8 0.8 0.8]);
+            end 
+            
+            % 开始处理时设置为红色
+            app.ReconProcessingLamp.Color = [1 0 0];
+            drawnow;
+            if isempty(app.obj_img)
+                errordlg('请先加载样品图', '错误'); return;
+            end 
+            if isempty(app.mask) || isempty(app.ref_img)
+                 errordlg('请先加载参考图并绘制掩膜，以便对再现结果进行相位求解。', '错误'); return;
+            end 
+            
+            try
+                app.StatusLabel.Text = '正在准备全息再现参数...';
+                drawnow;
+                app.lambda = app.WavelengthEdit.Value * 1e-9;
+                app.pixel_size = app.PixelSizeEdit.Value * 1e-6;
+                min_dist = app.MinDistEdit.Value * 1e-3;  % 允许负数
+                max_dist = app.MaxDistEdit.Value * 1e-3;  % 允许负数
+                step = app.StepEdit.Value * 1e-3;
+                app.magnification = app.MagnificationEdit.Value;
+                
+                % 验证距离参数
+                if step <= 0
+                    errordlg('步长必须为正数', '参数错误');
+                    return;
+                end
+                if min_dist > max_dist
+                    errordlg('最小距离不能大于最大距离', '参数错误');
+                    return;
+                end
+                
+                [M, N] = size(app.obj_img);
+                dists = min_dist:step:max_dist;
+                
+                % 检查距离序列是否有效
+                if isempty(dists)
+                    errordlg('无效的距离范围，请检查最小距离、最大距离和步长设置', '参数错误');
+                    return;
+                end
+                
+                padded_img = padarray(im2double(app.obj_img), [M, N], 0, 'post'); 
+                [kx, ky] = meshgrid(-N:N-1, -M:M-1);
+                kx = (2*pi/(2*N*app.pixel_size)) * kx; 
+                ky = (2*pi/(2*M*app.pixel_size)) * ky; 
+                k = 2*pi/app.lambda;
+                kz_squared = k^2 - kx.^2 - ky.^2;
+                kz = zeros(size(kz_squared));
+                kz(kz_squared >= 0) = sqrt(kz_squared(kz_squared >= 0));
+                kz(kz_squared < 0) = 1i * sqrt(abs(kz_squared(kz_squared < 0)));
+                H = fftshift(fft2(padded_img));
+                if isempty(app.phi_R) || ~isequal(app.ref_img, getappdata(app.UIFigure, 'last_ref_img_for_phiR'))
+                    app.StatusLabel.Text = '正在计算参考光相位 (Phi_R)...';
+                    drawnow;
+                    ref_fft = fft2(app.ref_img);
+                    ref_fft_shift = fftshift(ref_fft);
+                    filtered_ref_fft = ref_fft_shift .* app.mask;
+                    ref_complex = ifft2(ifftshift(filtered_ref_fft));
+                    app.phi_R = angle(ref_complex);
+                    setappdata(app.UIFigure, 'last_ref_img_for_phiR', app.ref_img);
+                end 
+                recon_M = round(M*app.magnification);
+                recon_N = round(N*app.magnification);
+                app.recon_complex_stack = zeros(M, N, length(dists), 'double'); 
+                app.recon_amplitude_stack = zeros(recon_M, recon_N, length(dists), 'double');
+                app.recon_phase_solved_stack = zeros(recon_M, recon_N, length(dists), 'double');
+                
+                % 更新滑块范围以支持负数
+                app.DistanceSlider.Limits = [min_dist max_dist]*1e3;
+                app.DistanceSlider.Value = min_dist*1e3;
+                
+                total_steps = length(dists);
+                for i = 1:total_steps 
+                    current_z = dists(i);
+                    prop = exp(1i * current_z * real(kz)) .* exp(-abs(current_z) * abs(imag(kz)));
+                    recon_complex_original_size = ifft2(ifftshift(H .* prop));
+                    recon_complex_original_size = recon_complex_original_size(1:M, 1:N);
+                    app.recon_complex_stack(:,:,i) = recon_complex_original_size;
+                    
+                    if app.magnification ~= 1.0 
+                        recon_complex_magnified = imresize(recon_complex_original_size, [round(M*app.magnification), round(N*app.magnification)], 'bicubic');
+                    else 
+                        recon_complex_magnified = recon_complex_original_size;
+                    end 
+                    
+                    app.recon_amplitude_stack(:,:,i) = abs(recon_complex_magnified);
+                    solved_phase = app.solvePhaseFromComplexImage(recon_complex_original_size);
+                    
+                    if app.magnification ~= 1.0 && ~isempty(solved_phase)
+                        solved_phase = imresize(solved_phase, [round(size(solved_phase,1)*app.magnification), round(size(solved_phase,2)*app.magnification)], 'bicubic');
+                    end 
+                    
+                    app.recon_phase_solved_stack(:,:,i) = solved_phase;
+                    app.StatusLabel.Text = sprintf('正在计算再现图像... (%d/%d)', i, total_steps);
+                    app.current_dist = dists(i);
+                    app.updateReconDisplay();
+                    drawnow('limitrate');
+                end
+                
+                app.updateReconDisplay();
+                % 新增：更新相位图层选择下拉菜单和预览
+                app.updatePhaseLayerDropdown();
+                app.updatePhasePreview();
+            
+                app.ReconProcessingLamp.Color = [0 1 0];
+                app.StatusLabel.Text = sprintf('全息再现和相位求解完成 (%d层)', total_steps);
+            catch ME 
+                % 出错时保持红色 
+                app.ReconProcessingLamp.Color = [1 0 0];
+                errordlg(sprintf('全息再现出错: %s', ME.message),  '错误');
+                app.StatusLabel.Text = '全息再现失败';
+            end 
+        end
+        % 修改 sliderMoved 方法以支持负数
+        function sliderMoved(app, ~, ~)
+            app.current_dist = app.DistanceSlider.Value * 1e-3;
+            app.updateReconDisplay();
+        end
+        % 更新再现图像和相位显示 
+        function updateReconDisplay(app)
+            if isempty(app.recon_amplitude_stack); return; end 
+            num_dists = size(app.recon_amplitude_stack, 3);
+            if num_dists == 1 
+                dist_idx = 1;
+            else 
+                actual_min_dist_m = app.MinDistEdit.Value * 1e-3;
+                actual_step_m = app.StepEdit.Value * 1e-3;
+                app.current_dist = actual_min_dist_m + round((app.current_dist - actual_min_dist_m) / actual_step_m) * actual_step_m;
+                dist_idx = round((app.current_dist - actual_min_dist_m) / actual_step_m) + 1;
+                dist_idx = max(1, min(num_dists, dist_idx));
+            end 
+            
+            % 更新再现图像显示
+            imshow(app.recon_amplitude_stack(:,:,dist_idx), [], 'Parent', app.ReconAxes);
+            title(app.ReconAxes, '再现全息图像');
+            
+            if ~isempty(app.recon_phase_solved_stack)
+                imshow(app.recon_phase_solved_stack(:,:,dist_idx), [-pi pi], 'Parent', app.ReconPhaseSolvedAxes);
+                title(app.ReconPhaseSolvedAxes, '再现相位图像');
+                
+                % 新增：同步更新当前选择的相位图层
+                app.CurrentPhaseLayer = dist_idx;
+                app.updatePhaseLayerDropdown();
+                app.updatePhasePreview();
+            else 
+                cla(app.ReconPhaseSolvedAxes);
+                title(app.ReconPhaseSolvedAxes, '再现相位图像 (无)');
+            end 
+            
+            app.DistanceLabel.Text = sprintf('再现距离: %.2f mm | 放大: %.2f | 层: %d/%d', ...
+                app.current_dist*1e3, app.magnification, dist_idx, num_dists);
+        end 
+        
+        % 保存结果 
+        function saveResults(app, ~, ~)
+            % 检查是否有可保存的结果
+            hasPhaseData = ~isempty(app.phase_diff);
+            hasReconData = ~isempty(app.recon_amplitude_stack) || ~isempty(app.recon_phase_solved_stack);
+            
+            if ~hasPhaseData && ~hasReconData
+                errordlg('没有可保存的结果。请先进行相位分析或全息再现。', '错误'); 
+                return;
+            end 
+            
+            [file, path, filterindex] = uiputfile(...
+                {'*.mat', 'MAT文件 (*.mat)';
+                 '*.tif', 'TIFF图像 (*.tif)'; 
+                 '*.png', 'PNG图像 (*.png)';
+                 '*.bmp', 'BMP图像 (*.bmp)'}, ...
+                '保存结果');
+            
+            if isequal(file, 0); return; end 
+            
+            fullFileName = fullfile(path, file);
+            [~, name, ext] = fileparts(fullFileName);
+            
+            try
+                switch lower(ext)
+                    case '.mat'
+                        % 保存所有数据到MAT文件
+                        results = struct();
+                        if hasPhaseData
+                            results.ref_img = app.ref_img;
+                            results.obj_img = app.obj_img;
+                            results.mask = app.mask;
+                            results.phi_R = app.phi_R;
+                            results.phi_S = app.phi_S;
+                            results.phase_diff = app.phase_diff;
+                        end
+                        if hasReconData
+                            results.recon_amplitude_stack = app.recon_amplitude_stack;
+                            results.recon_complex_stack = app.recon_complex_stack;
+                            results.recon_phase_solved_stack = app.recon_phase_solved_stack;
+                            results.lambda = app.lambda;
+                            results.pixel_size = app.pixel_size;
+                            results.magnification = app.magnification;
+                            results.current_dist = app.current_dist;
+                        end
+                        save(fullFileName, '-struct', 'results');
+                        app.StatusLabel.Text = '所有数据已保存为MAT文件';
+                        
+                    case {'.png', '.bmp', '.tif'}
+                        % 根据当前激活的选项卡决定保存什么图像
+                        selected_tab_title = app.TabGroup.SelectedTab.Title;
+                        
+                        if strcmp(selected_tab_title, '📊 相位分析') && hasPhaseData
+                            % 保存相位分析结果
+                            img_to_save = app.phase_diff;
+                            if ~strcmp(ext, '.tif')
+                                img_to_save = im2uint8(mat2gray(img_to_save));
+                            end
+                            imwrite(img_to_save, fullFileName);
+                            app.StatusLabel.Text = sprintf('相位差图像已保存为%s格式', ext);
+                            
+                        elseif strcmp(selected_tab_title, '🔍 全息再现') && hasReconData
+                            % 保存全息再现结果
+                            save_count = 0;
+                            
+                            % 确定当前显示的层索引
+                            if ~isempty(app.recon_amplitude_stack)
+                                num_dists = size(app.recon_amplitude_stack, 3);
+                                if num_dists > 0
+                                    % 计算当前距离对应的索引
+                                    actual_min_dist_m = app.MinDistEdit.Value * 1e-3;
+                                    actual_step_m = app.StepEdit.Value * 1e-3;
+                                    dist_idx = round((app.current_dist - actual_min_dist_m) / actual_step_m) + 1;
+                                    dist_idx = max(1, min(num_dists, dist_idx));
+                                    
+                                    % 保存振幅图像
+                                    amplitude_img = app.recon_amplitude_stack(:,:,dist_idx);
+                                    if ~strcmp(ext, '.tif')
+                                        amplitude_img = im2uint8(mat2gray(amplitude_img));
+                                    end
+                                    amplitude_filename = [fullFileName(1:end-length(ext)) '_amplitude' ext];
+                                    imwrite(amplitude_img, amplitude_filename);
+                                    save_count = save_count + 1;
+                                end
+                            end
+                            
+                            if ~isempty(app.recon_phase_solved_stack)
+                                num_dists = size(app.recon_phase_solved_stack, 3);
+                                if num_dists > 0
+                                    % 计算当前距离对应的索引
+                                    actual_min_dist_m = app.MinDistEdit.Value * 1e-3;
+                                    actual_step_m = app.StepEdit.Value * 1e-3;
+                                    dist_idx = round((app.current_dist - actual_min_dist_m) / actual_step_m) + 1;
+                                    dist_idx = max(1, min(num_dists, dist_idx));
+                                    
+                                    % 保存相位图像
+                                    phase_img = app.recon_phase_solved_stack(:,:,dist_idx);
+                                    if ~strcmp(ext, '.tif')
+                                        phase_img = im2uint8(mat2gray(phase_img));
+                                    end
+                                    phase_filename = [fullFileName(1:end-length(ext)) '_phase' ext];
+                                    imwrite(phase_img, phase_filename);
+                                    save_count = save_count + 1;
+                                end
+                            end
+                            
+                            if save_count > 0
+                                app.StatusLabel.Text = sprintf('再现结果已保存 (%d张图像)', save_count);
+                            else
+                                errordlg('没有可保存的再现结果', '错误');
+                            end
+                            
+                        elseif strcmp(selected_tab_title, '🔄 相位处理')
+                            % 保存相位解包裹结果（如果可用）
+                            if ~isempty(app.UnwrapResultAxes.Children)
+                                % 尝试从坐标轴获取图像数据
+                                fig = figure('Visible', 'off');
+                                ax_copy = copyobj(app.UnwrapResultAxes, fig);
+                                frame = getframe(ax_copy);
+                                img_data = frame2im(frame);
+                                imwrite(img_data, fullFileName);
+                                close(fig);
+                                app.StatusLabel.Text = sprintf('相位处理结果已保存为%s格式', ext);
+                            else
+                                errordlg('没有可保存的相位处理结果', '错误');
+                            end
+                        else
+                            errordlg('当前选项卡没有可保存的图像数据', '错误');
+                        end
+                        
+                    otherwise 
+                        errordlg('不支持的文件格式', '错误'); 
+                end
+                
+            catch ME
+                errordlg(sprintf('保存文件时出错: %s', ME.message), '错误');
+                app.StatusLabel.Text = '保存失败';
+            end
+        end
+        
+        % 批量处理函数 
+        function batchProcessImages(app, ~, ~)
+            if isempty(app.ref_img)
+                errordlg('请先加载参考图', '错误'); return;
+            end 
+            if isempty(app.mask)
+                errordlg('请先绘制掩膜', '错误'); return;
+            end 
+            input_folder = uigetdir('', '选择包含样品图的文件夹');
+            if isequal(input_folder, 0); return; end 
+            output_folder = uigetdir('', '选择保存相位差图像的文件夹');
+            if isequal(output_folder, 0); return; end 
+            file_formats = {'*.tif', 'TIFF Image (*.tif)'; ...
+                            '*.png', 'PNG Image (*.png)'; ...
+                            '*.bmp', 'BMP Image (*.bmp)'};
+            [~, ~, format_idx] = uiputfile(file_formats, '选择保存格式', 'placeholder.tif');
+            if isempty(format_idx); return; end 
+            selected_ext = file_formats{format_idx, 1}(2:end);
+            image_files = dir(fullfile(input_folder, '*.tif'));
+            image_files = [image_files; dir(fullfile(input_folder, '*.png'))];
+            image_files = [image_files; dir(fullfile(input_folder, '*.jpg'))];
+            image_files = [image_files; dir(fullfile(input_folder, '*.bmp'))];
+            if isempty(image_files)
+                errordlg('所选文件夹中没有找到支持的图像文件。', '错误'); return;
+            end 
+            app.StatusLabel.Text = sprintf('开始批量处理 (%d 张图片)...', length(image_files));
+            drawnow;
+            if isempty(app.phi_R) || ~isequal(app.ref_img, getappdata(app.UIFigure, 'last_ref_img_for_phiR'))
+                app.StatusLabel.Text = '正在计算参考光相位 (Phi_R)...';
+                drawnow;
+                ref_fft = fft2(app.ref_img);
+                ref_fft_shift = fftshift(ref_fft);
+                filtered_ref_fft = ref_fft_shift .* app.mask;
+                ref_complex = ifft2(ifftshift(filtered_ref_fft));
+                app.phi_R = angle(ref_complex);
+                setappdata(app.UIFigure, 'last_ref_img_for_phiR', app.ref_img);
+            end 
+            total_processed = 0;
+            for i = 1:length(image_files)
+                current_file = fullfile(input_folder, image_files(i).name);
+                app.StatusLabel.Text = sprintf('正在处理图片 %d/%d: %s', i, length(image_files), image_files(i).name);
+                drawnow;
+                current_obj_img = imread(current_file);
+                if size(current_obj_img, 3) == 3 
+                    current_obj_img = rgb2gray(current_obj_img);
+                end 
+                current_obj_img = im2double(current_obj_img);
+                if any(size(app.mask) ~= size(current_obj_img))
+                    warning('掩膜尺寸与图片 %s 不匹配，正在调整掩膜尺寸。', image_files(i).name);
+                    resized_mask = imresize(app.mask, size(current_obj_img), 'nearest');
+                else 
+                    resized_mask = app.mask;
+                end 
+                obj_fft = fft2(current_obj_img);
+                obj_fft_shift = fftshift(obj_fft);
+                filtered_obj_fft = obj_fft_shift .* resized_mask;
+                obj_complex = ifft2(ifftshift(filtered_obj_fft));
+                current_phi_S = angle(obj_complex);
+                current_phase_diff = current_phi_S - app.phi_R;
+                [~, name_only, ~] = fileparts(image_files(i).name);
+                output_filename = fullfile(output_folder, [name_only '_phase_diff' selected_ext]);
+                if strcmp(selected_ext, '.tif')
+                    imwrite(current_phase_diff, output_filename);
+                else 
+                    imwrite(im2uint8(mat2gray(current_phase_diff)), output_filename);
+                end 
+                total_processed = total_processed + 1;
+            end 
+            app.StatusLabel.Text = sprintf('批量处理完成，共处理并保存 %d 张图片到 %s', total_processed, output_folder);
+        end 
+        
+        % ==================== 相位解包裹功能 ====================
+        % 解包裹模式切换 
+        function unwrapModeChanged(app, event)
+            % Get the newly selected radio button
+            selectedButton = event.NewValue;
+            
+            if selectedButton == app.UnwrapSingleRadio
+                app.unwrap_mode  = 'single';
+                app.UnwrapSelectButton.Text = '📁 选择文件';
+                app.UnwrapStatusLabel.Text = '已选择单文件处理模式';
+            else 
+                app.unwrap_mode  = 'batch';
+                app.UnwrapSelectButton.Text = '📂 选择文件夹';
+                app.UnwrapStatusLabel.Text = '已选择批量处理模式';
+            end 
+            
+            % 重置滤波状态
+            app.filtered_phase  = [];
+            app.ApplyFilterCheck.Value = false;
+        end
+        
+        % 在选择文件时重置滤波状态
+        function selectUnwrapFiles(app, ~, ~)
+            app.UnwrapStatusLabel.Text = '正在选择文件...';
+            drawnow;
+            
+            try 
+                % 重置滤波状态
+                app.filtered_phase = [];
+                app.ApplyFilterCheck.Value = false;
+                
+                if strcmp(app.unwrap_mode, 'single')
+                    [file, path] = uigetfile({...
+                        '*.bmp;*.jpg;*.jpeg;*.png;*.tif;*.tiff', '图像文件 (*.bmp,*.jpg,*.png,*.tif)'; 
+                        '*.*', '所有文件 (*.*)'}, ...
+                        '选择要处理的图片');
+                        
+                    if isequal(file, 0)
+                        app.UnwrapStatusLabel.Text = '操作已取消。未选择任何文件。';
+                        return;
+                    end 
+                    
+                    full_path = fullfile(path, file);
+                    
+                    % 验证文件是否存在且可读
+                    if ~exist(full_path, 'file')
+                        app.UnwrapStatusLabel.Text = '选择的文件不存在';
+                        return;
+                    end
+                    
+                    try
+                        test_img = imread(full_path);
+                        if isempty(test_img)
+                            app.UnwrapStatusLabel.Text = '无法读取图像文件';
+                            return;
+                        end
+                    catch
+                        app.UnwrapStatusLabel.Text = '文件格式不支持或文件已损坏';
+                        return;
+                    end
+                    
+                    app.unwrap_files = struct('name', file, 'folder', path, 'full_path', full_path);
+                    app.unwrap_num_files = 1;
+                    app.unwrap_current_file = 1;
+                    app.UnwrapStatusLabel.Text = ['已选择文件: ' file];
+                    app.previewUnwrapImage(full_path, file);
+                    
+                else 
+                    imageFolder = uigetdir(pwd, '选择包含图片的文件夹');
+                    if imageFolder == 0 
+                        app.UnwrapStatusLabel.Text = '操作已取消。未选择任何文件夹。';
+                        return;
+                    end 
+                    
+                    app.unwrap_files = [];
+                    extensions = {'*.bmp', '*.jpg', '*.jpeg', '*.png', '*.tif', '*.tiff'};
+                    file_count = 0;
+                    
+                    for ext_idx = 1:length(extensions)
+                        files = dir(fullfile(imageFolder, extensions{ext_idx}));
+                        for i = 1:length(files)
+                            if ~ismember(files(i).name, {'.', '..'})
+                                file_count = file_count + 1;
+                                app.unwrap_files(file_count).name = files(i).name;
+                                app.unwrap_files(file_count).folder = imageFolder;
+                                app.unwrap_files(file_count).full_path = fullfile(imageFolder, files(i).name);
+                            end
+                        end
+                    end
+                    
+                    if file_count == 0
+                        app.UnwrapStatusLabel.Text = '在指定文件夹中未找到任何支持的图像文件。';
+                        return;
+                    end 
+                    
+                    app.unwrap_num_files = file_count;
+                    app.unwrap_current_file = 1;
+                    app.UnwrapStatusLabel.Text = sprintf('已选择文件夹: %s (找到 %d 个图像文件)', imageFolder, app.unwrap_num_files);
+                    
+                    % 预览第一个文件
+                    app.previewUnwrapImage(app.unwrap_files(1).full_path, app.unwrap_files(1).name);
+                end 
+                
+            catch ME 
+                app.UnwrapStatusLabel.Text = sprintf('文件选择出错: %s', ME.message);
+            end 
+        end
+        % 预览解包裹图像时也考虑滤波状态
+        function previewUnwrapImage(app, fullFileName, fileName)
+            try 
+                img = imread(fullFileName);
+                if isempty(img)
+                    error('无法读取图像文件');
+                end 
+                
+                % 使用app的坐标轴显示图像
+                imshow(img, [], 'Parent', app.UnwrapOriginalAxes);
+                title(app.UnwrapOriginalAxes, ['原始图像: ' fileName], 'Interpreter', 'none');
+                
+                % 检查是否有滤波图像，如果有则显示滤波图像，否则显示灰度图像
+                if app.ApplyFilterCheck.Value && ~isempty(app.filtered_phase)
+                    normalized = (app.filtered_phase + pi) / (2 * pi);
+                    imshow(normalized, [], 'Parent', app.UnwrapGrayAxes);
+                    title(app.UnwrapGrayAxes, '滤波后的相位图像');
+                else
+                    if size(img, 3) == 3 
+                        gray_img = rgb2gray(img);
+                        imshow(gray_img, [], 'Parent', app.UnwrapGrayAxes);
+                        title(app.UnwrapGrayAxes, '灰度图像 (未滤波)');
+                    else 
+                        imshow(img, [], 'Parent', app.UnwrapGrayAxes);
+                        title(app.UnwrapGrayAxes, '原始图像 (已是灰度)');
+                    end
+                end
+                
+                % 清空处理结果区域 
+                cla(app.UnwrapUnwrappedAxes);
+                title(app.UnwrapUnwrappedAxes, '解包裹相位');
+                cla(app.UnwrapResultAxes);
+                title(app.UnwrapResultAxes, '最终结果');
+                app.UnwrapStatusLabel.Text = ['已加载预览: ' fileName];
+            catch ME 
+                app.UnwrapStatusLabel.Text = sprintf('预览图像时出错: %s', ME.message);
+            end 
+        end
+ 
+        % 处理解包裹文件 
+        function processUnwrapFiles(app, ~, ~)
+            % 检查是否有文件
+            if isempty(app.unwrap_files) 
+                app.UnwrapStatusLabel.Text = '请先选择文件或文件夹';
+                return;
+            end 
+            
+            % 更新参数设置
+            app.unwrap_apply_smoothing  = app.UnwrapSmoothingCheck.Value;
+            app.unwrap_sigma  = app.UnwrapSigmaSlider.Value;
+            app.unwrap_algorithm  = app.UnwrapAlgorithmDropDown.Value;
+            
+            % 设置处理状态 - 红色表示处理中
+            app.UnwrapProcessingLamp.Color = [1 0 0];
+            app.UnwrapProcessButton.Enable = 'off';
+            drawnow; % 立即更新UI
+            
+            try 
+                for k = 1:app.unwrap_num_files  
+                    if strcmp(app.unwrap_mode,  'single')
+                        fullFileName = app.unwrap_files.full_path; 
+                        [~, baseFileName, ~] = fileparts(app.unwrap_files.name); 
+                    else 
+                        fullFileName = app.unwrap_files(k).full_path; 
+                        [~, baseFileName, ~] = fileparts(app.unwrap_files(k).name); 
+                    end 
+                    
+                    app.UnwrapStatusLabel.Text = sprintf('正在处理: %s (%d/%d)', baseFileName, k, app.unwrap_num_files); 
+                    drawnow;
+                    
+                    try 
+                        app.processSingleUnwrapFile(fullFileName,  baseFileName);
+                    catch ME 
+                        warning('文件处理出错: %s', ME.message); 
+                        app.UnwrapStatusLabel.Text = sprintf('处理 %s 时出错: %s', baseFileName, ME.message); 
+                    end 
+                end 
+                
+                % 处理完成 - 绿色表示成功
+                app.UnwrapProcessingLamp.Color = [0 1 0];
+                app.UnwrapStatusLabel.Text = sprintf('所有处理完成! 共处理了 %d 个文件', app.unwrap_num_files); 
+            catch ME 
+                % 出错时保持红色 
+                app.UnwrapProcessingLamp.Color = [1 0 0];
+                app.UnwrapStatusLabel.Text = sprintf('处理过程中出现错误: %s', ME.message); 
+            end 
+            
+            app.UnwrapProcessButton.Enable = 'on';
+        end 
+        
+        % 修改处理单个解包裹文件函数，添加更健壮的检查
+        function processSingleUnwrapFile(app, fullFileName, baseFileName)
+            % 检查文件是否存在
+            if ~exist(fullFileName, 'file')
+                app.UnwrapStatusLabel.Text = ['文件不存在: ' fullFileName];
+                return;
+            end
+            
+            try 
+                % 读取图像 
+                wrappedPhaseImage_uint8 = imread(fullFileName);
+                if isempty(wrappedPhaseImage_uint8)
+                    error('读取的图像数据为空');
+                end
+            catch ME 
+                app.UnwrapProcessingLamp.Color = [1 0 0];
+                app.UnwrapStatusLabel.Text = ['无法读取图像 ' fullFileName ': ' ME.message];
+                return;
+            end 
+            
+            % 显示处理进度
+            app.UnwrapStatusLabel.Text = sprintf('正在解包裹: %s', baseFileName);
+            drawnow;
+            
+            % 显示原始图像 
+            imshow(wrappedPhaseImage_uint8, [], 'Parent', app.UnwrapOriginalAxes);
+            title(app.UnwrapOriginalAxes, ['原始图像: ' baseFileName], 'Interpreter', 'none');
+            
+            % 转换为灰度图像 
+            if size(wrappedPhaseImage_uint8, 3) == 3 
+                wrappedPhaseImage_gray = rgb2gray(wrappedPhaseImage_uint8);
+                wrappedPhaseImage_single_channel = wrappedPhaseImage_gray;
+            else 
+                wrappedPhaseImage_single_channel = wrappedPhaseImage_uint8;
+            end
+            
+            % 检查是否应用滤波 
+            if app.ApplyFilterCheck.Value && ~isempty(app.filtered_phase) 
+                % 使用滤波后的相位 
+                wrappedPhase = app.filtered_phase; 
+                
+                % 显示滤波后的相位图像 
+                normalized_phase = (wrappedPhase + pi)/(2*pi);
+                imshow(normalized_phase, [], 'Parent', app.UnwrapGrayAxes);
+                title(app.UnwrapGrayAxes, '滤波后的相位图像');
+                
+                app.UnwrapStatusLabel.Text = sprintf('正在解包裹滤波后的相位: %s', baseFileName);
+                
+            else 
+                % 直接转换到相位范围 [-pi, pi]
+                wrappedPhase = double(wrappedPhaseImage_single_channel) / 255 * (2 * pi) - pi;
+                
+                % 显示灰度图像
+                imshow(wrappedPhaseImage_single_channel, [], 'Parent', app.UnwrapGrayAxes);
+                title(app.UnwrapGrayAxes, '灰度图像 (未滤波)');
+                
+                app.UnwrapStatusLabel.Text = sprintf('正在解包裹原始相位: %s', baseFileName);
+            end 
+            
+            % 选择解包裹算法 
+            selected_algorithm = app.UnwrapAlgorithmDropDown.Value;
+            app.UnwrapStatusLabel.Text = sprintf('正在使用%s解包裹...', selected_algorithm);
+            drawnow;
+            
+            try
+                switch selected_algorithm 
+                    case 'DCT算法'
+                        unwrappedPhase = app.unwrap_phase_dct(wrappedPhase); 
+                    case 'Goldstein算法'
+                        unwrappedPhase = app.goldstein_unwrap(wrappedPhase); 
+                    case '可靠度排序算法'  % 新增算法
+                        unwrappedPhase = app.unwrap_phase_reliability(wrappedPhase);
+                    otherwise 
+                        unwrappedPhase = app.unwrap_phase_dct(wrappedPhase); 
+                end 
+                
+                % 存储当前解包裹相位
+                app.currentUnwrappedPhase = unwrappedPhase;
+                
+            catch ME
+                app.UnwrapStatusLabel.Text = ['解包裹算法出错: ' ME.message];
+                return;
+            end
+            
+            % 使用新的更新显示方法
+            app.updateUnwrapDisplay();
+            
+            % 保存结果 
+            % 让用户自选格式
+            [saveFile, savePath, saveIdx] = uiputfile( ...
+                {'*.tif;*.tiff','TIFF 图像 (*.tif)'; ...
+                 '*.bmp','BMP 图像 (*.bmp)'; ...
+                 '*.png','PNG 图像 (*.png)'; ...
+                 '*.jpg;*.jpeg','JPEG 图像 (*.jpg)'; ...
+                 '*.mat','MAT 数据文件 (*.mat)'}, ...
+                 '保存解包裹相位', [baseFileName '_unwrapped']);
+            
+            if isequal(saveFile,0), return; end        % 用户取消
+            fullSaveName = fullfile(savePath,saveFile);
+            [saveFolder,saveName,saveExt] = fileparts(fullSaveName);
+            
+            try
+                switch lower(saveExt)
+                    case '.mat'
+                        % 把 unwrapped 相位、平滑参数、文件信息等一起存成结构体
+                        matData.phase          = unwrappedPhase;          % 原始浮点相位
+                        matData.smoothedPhase  = imgaussfilt(unwrappedPhase, app.unwrap_sigma); % 平滑后相位
+                        matData.sourceFile     = fullFileName;            % 源文件全路径
+                        matData.timeStamp      = datetime('now');
+                        matData.smoothSigma    = app.unwrap_sigma;
+                        matData.algorithm      = app.UnwrapAlgorithmDropDown.Value;
+                        matData.isInverted     = app.isPhaseInverted;     % 保存取反状态
+                        save(fullSaveName,'-struct','matData');
+                        
+                    otherwise   % bmp / tif / png / jpg
+                        % 统一归一化到 0-1 再存
+                        if app.isPhaseInverted
+                            % 如果当前是取反状态，保存取反后的图像
+                            phaseToSave = -unwrappedPhase;
+                        else
+                            phaseToSave = unwrappedPhase;
+                        end
+                        minU = min(phaseToSave(:));
+                        maxU = max(phaseToSave(:));
+                        if (maxU - minU) > 0 
+                            normalizedUnwrapped = (phaseToSave - minU) / (maxU - minU);
+                        else 
+                            normalizedUnwrapped = zeros(size(phaseToSave));
+                        end
+                        img8 = im2uint8(normalizedUnwrapped);
+                        imwrite(img8, fullSaveName);
+                end
+                app.UnwrapStatusLabel.Text = sprintf('已保存: %s', saveName);
+            catch ME
+                app.UnwrapStatusLabel.Text = sprintf('保存失败: %s', ME.message);
+            end
+            
+            % 处理完成，设置指示灯为绿色
+            app.UnwrapProcessingLamp.Color = [0 1 0];
+            drawnow;
+        end
+        % 新增：取反显示功能
+        function invertPhaseDisplay(app, ~, ~)
+            % 切换取反状态
+            app.isPhaseInverted = ~app.isPhaseInverted;
+            
+            % 更新按钮显示
+            if app.isPhaseInverted
+                app.InvertPhaseButton.Text = '🔄 取消取反';
+                app.InvertPhaseButton.BackgroundColor = [0.8 0.4 0.4]; % 红色表示激活状态
+                app.UnwrapStatusLabel.Text = '已启用取反显示';
+            else
+                app.InvertPhaseButton.Text = '🔄 取反显示';
+                app.InvertPhaseButton.BackgroundColor = [0.6 0.4 0.8]; % 恢复紫色
+                app.UnwrapStatusLabel.Text = '已取消取反显示';
+            end
+            
+            % 如果有解包裹结果，更新显示
+            if ~isempty(app.currentUnwrappedPhase)
+                app.updateUnwrapDisplay();
+            end
+        end
+        
+        % 新增：更新解包裹显示（整合原有显示逻辑）
+        function updateUnwrapDisplay(app)
+            % 获取当前相位数据
+            if app.ApplyFilterCheck.Value && ~isempty(app.filtered_phase)
+                phaseData = app.filtered_phase;
+            else
+                phaseData = app.currentUnwrappedPhase;
+            end
+            
+            % 应用取反（如果需要）
+            if app.isPhaseInverted
+                phaseData = -phaseData;
+            end
+            
+            % 显示归一化后的解包裹相位
+            minU = min(phaseData(:));
+            maxU = max(phaseData(:));
+            if (maxU - minU) > 0 
+                normalizedUnwrapped = (phaseData - minU) / (maxU - minU);
+            else 
+                normalizedUnwrapped = zeros(size(phaseData));
+            end 
+            
+            % 显示二维相位图
+            imshow(normalizedUnwrapped, [], 'Parent', app.UnwrapUnwrappedAxes);
+            axis(app.UnwrapUnwrappedAxes, 'image', 'off');
+            
+            % 根据取反状态更新标题
+            if app.isPhaseInverted
+                title(app.UnwrapUnwrappedAxes, '解包裹相位 (取反显示)');
+            else
+                title(app.UnwrapUnwrappedAxes, '解包裹相位');
+            end
+            
+            colormap(app.UnwrapUnwrappedAxes, gray); 
+            colorbar(app.UnwrapUnwrappedAxes); 
+            
+            % 应用平滑滤波
+            if app.unwrap_apply_smoothing 
+                smoothedPhase = imgaussfilt(phaseData, app.unwrap_sigma);
+            else 
+                smoothedPhase = phaseData;
+            end 
+            
+            % 三维曲面显示 
+            cla(app.UnwrapResultAxes);
+            [rows, cols] = size(smoothedPhase);
+            [X, Y] = meshgrid(1:cols, 1:rows);
+            surf(app.UnwrapResultAxes, X, Y, smoothedPhase, 'EdgeColor', 'none', 'FaceColor', 'interp');
+            axis(app.UnwrapResultAxes, 'tight');
+            view(app.UnwrapResultAxes, 3);
+            camproj(app.UnwrapResultAxes, 'perspective');
+            
+            % 根据取反状态更新3D显示标题
+            if app.isPhaseInverted
+                title(app.UnwrapResultAxes, '解包裹相位 3D (取反显示)');
+            else
+                title(app.UnwrapResultAxes, '解包裹相位 3D');
+            end
+            
+            colormap(app.UnwrapResultAxes, jet);
+            colorbar(app.UnwrapResultAxes);
+            rotate3d(app.UnwrapResultAxes, 'on');
+        end
+        function applyFilter(app, ~, ~)
+    % ===== 更健壮的字段检查 =====
+    try
+        % 确保必要的字段都存在
+        if ~isprop(app, 'unwrap_files') || isempty(app.unwrap_files)
+            app.UnwrapStatusLabel.Text = '请先选择并加载图像文件';
+            return;
+        end
+        
+        % 确保 unwrap_mode 存在
+        if ~isprop(app, 'unwrap_mode')
+            app.unwrap_mode = 'single';
+        end
+        
+        % 确保 unwrap_current_file 存在且有有效值
+        if ~isprop(app, 'unwrap_current_file') || isempty(app.unwrap_current_file)
+            app.unwrap_current_file = 1;
+        end
+        
+        % 调试信息
+        disp('=== applyFilter() 开始 ===');
+        disp(['unwrap_mode: ', app.unwrap_mode]);
+        disp(['unwrap_num_files: ', num2str(app.unwrap_num_files)]);
+        disp(['unwrap_current_file: ', num2str(app.unwrap_current_file)]);
+        
+    catch ME
+        app.UnwrapStatusLabel.Text = ['初始化检查失败: ' ME.message];
+        return;
+    end
+    
+    % 1. 检查 unwrap_files 是否存在且非空
+    if isempty(app.unwrap_files)
+        app.UnwrapStatusLabel.Text = '请先选择并加载图像文件（unwrap_files 为空）';
+        return;
+    end
+    % 2. 区分单文件 / 批量
+    try
+        if strcmp(app.unwrap_mode, 'single')
+            disp('单文件模式');
+            if ~isfield(app.unwrap_files, 'full_path')
+                error('单文件结构体缺少 full_path');
+            end
+            imgPath = app.unwrap_files.full_path;
+        else
+            disp('批量模式');
+            idx = app.unwrap_current_file;
+            disp(['当前文件索引 = ', num2str(idx)]);
+            if idx < 1 || idx > length(app.unwrap_files)
+                error('索引越界');
+            end
+            if ~isfield(app.unwrap_files(idx), 'full_path')
+                error('批量结构体缺少 full_path');
+            end
+            imgPath = app.unwrap_files(idx).full_path;
+        end
+    catch ME
+        disp(['❌ 获取路径失败: ', ME.message]);
+        app.UnwrapStatusLabel.Text = ['获取路径失败: ' ME.message];
+        return;
+    end
+    disp(['✅ 拿到 imgPath = ', imgPath]);
+    % 3. 检查文件是否存在
+    if ~exist(imgPath, 'file')
+        disp('❌ 文件不存在');
+        app.UnwrapStatusLabel.Text = '图像文件不存在，请重新选择';
+        return;
+    end
+    disp('✅ 文件存在');
+    % 4. 参数检查
+    h = app.FilterIterationsEdit.Value;
+    filterSize = app.FilterSizeEdit.Value;
+    disp(['迭代次数 = ', num2str(h), '，滤波器大小 = ', num2str(filterSize)]);
+    if mod(filterSize, 2) ~= 1
+        app.UnwrapStatusLabel.Text = '滤波器大小必须为奇数';
+        return;
+    end
+    if h < 1 || h > 100
+        app.UnwrapStatusLabel.Text = '迭代次数必须在1-100之间';
+        return;
+    end
+    % 5. 开始滤波
+    app.UnwrapStatusLabel.Text = '正在应用正余弦滤波...';
+    drawnow;
+    try
+        img = imread(imgPath);
+        if size(img, 3) == 3
+            img = rgb2gray(img);
+        end
+        phase = (double(img) * 2 * pi) / 255 - pi;
+        F = fspecial('average', filterSize);
+        for i = 1:h
+            a = sin(phase); b = cos(phase);
+            a_avg = imfilter(a, F, 'symmetric');
+            b_avg = imfilter(b, F, 'symmetric');
+            phase = atan2(a_avg, b_avg);
+        end
+        app.filtered_phase = phase;
+        
+        % 滤波完成后更新显示
+        app.updateUnwrapDisplay();
+        
+        app.UnwrapStatusLabel.Text = sprintf('滤波完成 (迭代%d次，滤波器大小%d)', h, filterSize);
+        app.ApplyFilterCheck.Value = true;
+    catch ME
+        disp(['❌ 滤波失败: ', ME.message]);
+        app.UnwrapStatusLabel.Text = ['滤波失败: ' ME.message];
+        app.filtered_phase = [];
+        app.ApplyFilterCheck.Value = false;
+    end
+end
+    
+        % ==================== 解包裹算法函数 ====================
+        
+        function unwrapped_phase = unwrap_phase_dct(app, wrapped_phase)
+            [rows, cols] = size(wrapped_phase);
+ 
+            rho_x = zeros(rows, cols);
+            rho_y = zeros(rows, cols);
+ 
+            if cols > 1 
+                rho_x(:, 1:cols-1) = sin(wrapped_phase(:, 2:cols) - wrapped_phase(:, 1:cols-1));
+            end 
+            if rows > 1 
+                rho_y(1:rows-1, :) = sin(wrapped_phase(2:rows, :) - wrapped_phase(1:rows-1, :));
+            end 
+ 
+            div = zeros(rows, cols);
+ 
+            if cols >= 1 
+                div(:,1) = div(:,1) + rho_x(:,1);
+            end 
+            if cols > 1 
+                div(:,2:cols) = div(:,2:cols) + (rho_x(:,2:cols) - rho_x(:,1:cols-1));
+            end 
+ 
+            if rows >= 1 
+                div(1,:) = div(1,:) + rho_y(1,:);
+            end 
+            if rows > 1 
+                div(2:rows,:) = div(2:rows,:) + (rho_y(2:rows,:) - rho_y(1:rows-1,:));
+            end 
+ 
+            dct_div = dct2(div);
+ 
+            [X, Y] = meshgrid(0:cols-1, 0:rows-1);
+            denom = (2 * cos(pi * X / cols) - 2) + (2 * cos(pi * Y / rows) - 2);
+ 
+            denom(1,1) = 1;
+            dct_phi = dct_div ./ denom;
+            dct_phi(1,1) = 0;
+ 
+            unwrapped_phase = idct2(dct_phi);
+        end 
+ 
+        function unwrapped_phase = goldstein_unwrap(app, wrapped_phase)
+            [rows, cols] = size(wrapped_phase);
+            unwrapped_phase = zeros(rows, cols);
+            visited = false(rows, cols);
+ 
+            start_row = max(1, round(rows/2));
+            start_col = max(1, round(cols/2));
+ 
+            maxN = rows * cols;
+            queue = zeros(maxN, 2);
+            head = 1;
+            tail = 1;
+ 
+            queue(tail, :) = [start_row, start_col];
+            visited(start_row, start_col) = true;
+            unwrapped_phase(start_row, start_col) = wrapped_phase(start_row, start_col);
+ 
+            directions = [-1, 0; 1, 0; 0, -1; 0, 1; -1, -1; -1, 1; 1, -1; 1, 1];
+ 
+            while head <= tail 
+                current = queue(head, :);
+                head = head + 1;
+                current_row = current(1);
+                current_col = current(2);
+                
+                for d = 1:size(directions, 1)
+                    new_row = current_row + directions(d, 1);
+                    new_col = current_col + directions(d, 2);
+                    
+                    if new_row < 1 || new_row > rows || new_col < 1 || new_col > cols 
+                        continue;
+                    end 
+                    
+                    if ~visited(new_row, new_col)
+                        phase_diff = wrapped_phase(new_row, new_col) - wrapped_phase(current_row, current_col);
+                        phase_diff = phase_diff - 2 * pi * round(phase_diff / (2 * pi));
+                        
+                        unwrapped_phase(new_row, new_col) = unwrapped_phase(current_row, current_col) + phase_diff;
+                        
+                        visited(new_row, new_col) = true;
+                        
+                        tail = tail + 1;
+                        if tail > maxN 
+                            extend = zeros(min(maxN, rows*cols), 2);
+                            queue = [queue; extend];
+                            maxN = size(queue,1);
+                        end 
+                        queue(tail, :) = [new_row, new_col];
+                    end 
+                end 
+            end 
+        end 
+        function res_img = unwrap_phase_reliability(app, img)
+            % 基于可靠度排序的非连续路径解包裹算法
+            [Ny, Nx] = size(img);
+        
+            % 获取可靠度
+            reliability = app.get_reliability(img); % (Ny,Nx)
+        
+            % 获取边缘
+            [h_edges, v_edges] = app.get_edges(reliability); % (Ny,Nx) and (Ny,Nx)
+        
+            % 合并所有的边缘，并排序
+            edges = [h_edges(:); v_edges(:)];
+            edge_bound_idx = Ny * Nx; % if i <= edge_bound_idx, it is h_edges
+            [~, edge_sort_idx] = sort(edges, 'descend');
+        
+            % 获取与边缘相邻的像素的索引
+            idxs1 = mod(edge_sort_idx - 1, edge_bound_idx) + 1;
+            idxs2 = idxs1 + 1 + (Ny - 1) .* (edge_sort_idx <= edge_bound_idx);
+        
+            % 标记组
+            group = reshape(1:numel(img), Ny*Nx, 1);
+            is_grouped = zeros(Ny*Nx,1);
+            group_members = cell(Ny*Nx,1);
+            for i = 1:numel(img)
+                group_members{i} = i;
+            end
+        
+            % 传播解包裹
+            res_img = img;
+            num_nan = sum(isnan(edges)); % 计算NaN的数量并跳过
+            for i = (num_nan+1) : length(edge_sort_idx)
+                % 获取相邻像素的索引
+                idx1 = idxs1(i);
+                idx2 = idxs2(i);
+        
+                % 如果它们属于同一组，则跳过
+                if (group(idx1) == group(idx2))
+                    continue;
+                end
+        
+                % idx1应该是未分组的（如果idx2未分组且idx1已分组，则交换）
+                % 否则，激活all_grouped标志
+                all_grouped = false;
+                if is_grouped(idx1)
+                    if ~is_grouped(idx2)
+                        temp = idx1;
+                        idx1 = idx2;
+                        idx2 = temp;
+                    else
+                        all_grouped = true;
+                    end
+                end
+        
+                % 计算我们应该向idx1和组添加多少
+                dval = floor((res_img(idx2) - res_img(idx1) + pi) / (2*pi)) * 2*pi;
+        
+                % 哪些像素应该被改变
+                if all_grouped
+                    pix_idxs = group_members{group(idx1)};
+                else
+                    pix_idxs = idx1;
+                end
+        
+                % 添加像素值
+                if dval ~= 0
+                    res_img(pix_idxs) = res_img(pix_idxs) + dval;
+                end
+        
+                % 改变组
+                g1 = group(idx1);
+                g2 = group(idx2);
+                % 将g1的成员合并到g2
+                group_members{g2} = [group_members{g2}; group_members{g1}];
+                group_members{g1} = [];
+                % 更新这些像素的组标签
+                group(pix_idxs) = g2;
+        
+                % 标记idx1和idx2已经分组
+                is_grouped(idx1) = 1;
+                is_grouped(idx2) = 1;
+            end
+        end
+        
+        function rel = get_reliability(app, img)
+            % 计算相位图像的可靠度
+            [Ny, Nx] = size(img);
+            rel = zeros(Ny, Nx);
+        
+            % 定义gamma函数：将差值映射到[-pi, pi)之间
+            gamma = @(x) sign(x) .* mod(abs(x), pi);
+        
+            % 获取移位的图像 (大小: Ny-2, Nx-2)
+            img_im1_jm1 = img(1:end-2, 1:end-2);
+            img_i_jm1   = img(2:end-1, 1:end-2);
+            img_ip1_jm1 = img(3:end,   1:end-2);
+            img_im1_j   = img(1:end-2, 2:end-1);
+            img_i_j     = img(2:end-1, 2:end-1);
+            img_ip1_j   = img(3:end,   2:end-1);
+            img_im1_jp1 = img(1:end-2, 3:end);
+            img_i_jp1   = img(2:end-1, 3:end);
+            img_ip1_jp1 = img(3:end,   3:end);
+        
+            % 计算差分
+            H  = gamma(img_im1_j   - img_i_j) - gamma(img_i_j - img_ip1_j);
+            V  = gamma(img_i_jm1   - img_i_j) - gamma(img_i_j - img_i_jp1);
+            D1 = gamma(img_im1_jm1 - img_i_j) - gamma(img_i_j - img_ip1_jp1);
+            D2 = gamma(img_im1_jp1 - img_i_j) - gamma(img_i_j - img_ip1_jm1);
+        
+            % 计算二阶导数
+            D = sqrt(H.*H + V.*V + D1.*D1 + D2.*D2);
+        
+            % 可靠度定义为 1 / D
+            rel(2:end-1, 2:end-1) = 1 ./ D;
+        
+            % 处理NaN：如果img中非NaN但rel中NaN，则设为0；如果img中NaN，则rel保持NaN
+            rel(isnan(rel) & ~isnan(img)) = 0;
+            rel(isnan(img)) = nan;
+        end
+        
+        function [h_edges, v_edges] = get_edges(app, rel)
+            % 获取水平和垂直边缘的可靠度
+            [Ny, Nx] = size(rel);
+            
+            % 水平边缘：相邻列之间的可靠度之和
+            h_edges = [rel(:, 1:end-1) + rel(:, 2:end), nan(Ny, 1)];
+            
+            % 垂直边缘：相邻行之间的可靠度之和  
+            v_edges = [rel(1:end-1, :) + rel(2:end, :); nan(1, Nx)];
+        end
+        
+        % ==================== 优先队列函数 ====================
+        
+        function pq = pq_create(~)
+            pq.elements = zeros(0,2);
+            pq.priorities = zeros(0,1);
+        end
+        function pq = pq_insert(~, pq, element, priority)
+            if isempty(pq.elements)
+                pq.elements = reshape(element,1,2);
+                pq.priorities = priority;
+            else
+                pq.elements(end+1, :) = element;
+                pq.priorities(end+1, 1) = priority;
+            end
+        end
+        function [pq, element, priority] = pq_pop_mut(~, pq)
+            element = [];
+            priority = [];
+            if isempty(pq.priorities)
+                return;
+            end
+            [~, idx] = max(pq.priorities);
+            if idx >= 1 && idx <= size(pq.elements,1)
+                element = pq.elements(idx, :);
+                priority = pq.priorities(idx);
+                pq.elements(idx, :) = [];
+                pq.priorities(idx) = [];
+            else
+                pq.elements = zeros(0,2);
+                pq.priorities = zeros(0,1);
+                element = [];
+                priority = [];
+            end
+        end
+        function tf = pq_isempty(~, pq)
+            tf = isempty(pq.priorities) || isempty(pq.elements);
+        end
+        % 创建UI组件
+        function createComponents(app)
+            % 创建主窗口
+            app.UIFigure = uifigure('Name', '全息相位图像处理系统', ...
+                'Position', [100 50 1400 900], ...
+                'Color', [0.94 0.94 0.94]);
+            
+            % 创建状态栏
+            app.StatusLabel = uilabel(app.UIFigure, ...
+                'Text', '系统就绪 - 欢迎使用全息相位分析与图像处理系统', ...
+                'Position', [20 20 1360 30], ...
+                'FontSize', 12, ...
+                'FontWeight', 'bold', ...
+                'FontColor', [0.2 0.4 0.8], ...
+                'HorizontalAlignment', 'center', ...
+                'BackgroundColor', [0.9 0.95 1], ...
+                'VerticalAlignment', 'center');
+            
+            % 创建选项卡组 - 移除BackgroundColor属性
+            app.TabGroup = uitabgroup(app.UIFigure, ...
+                'Position', [15 60 1370 820]);
+            
+            % 创建各个选项卡 - 移除BackgroundColor属性
+            app.PhaseTab = uitab(app.TabGroup, 'Title', '📊 相位分析');
+            app.ReconTab = uitab(app.TabGroup, 'Title', '🔍 全息再现');
+            app.UnwrapTab = uitab(app.TabGroup, 'Title', '🔄 相位处理');
+            
+            % 创建各个选项卡的组件
+            createPhaseTabComponents(app);
+            createReconTabComponents(app);
+            createUnwrapTabComponents(app);
+        end
+        % 创建相位分析页的组件
+        function createPhaseTabComponents(app)
+            % 创建主面板
+            app.PhasePanel = uipanel(app.PhaseTab, ...
+                'Title', '相位分析控制面板', ...
+                'Position', [20 480 1340 300], ...
+                'BackgroundColor', [0.95 0.95 0.98], ...
+                'FontSize', 12, ...
+                'FontWeight', 'bold');
+            
+            % 创建按钮
+            buttonWidth = 180;
+            buttonHeight = 40;
+            spacing = 25;
+            totalWidth = 6*buttonWidth + 5*spacing;
+            startX = (app.PhasePanel.Position(3) - totalWidth)/2;
+            
+            % 定义按钮样式
+            buttonStyle = {'FontSize', 12, 'FontWeight', 'bold', 'FontColor', [1 1 1]};
+            
+            app.LoadRefButton = uibutton(app.PhasePanel, 'push', ...
+                'Text', '📁 加载参考图', ...
+                'Position', [startX, 120, buttonWidth, buttonHeight], ...
+                buttonStyle{:}, ...
+                'BackgroundColor', [0.2 0.6 0.8], ...
+                'ButtonPushedFcn', createCallbackFcn(app, @loadRefImage, true));
+            app.LoadObjButton = uibutton(app.PhasePanel, 'push', ...
+                'Text', '📁 加载样品图', ...
+                'Position', [startX + (buttonWidth + spacing), 120, buttonWidth, buttonHeight], ...
+                buttonStyle{:}, ...
+                'BackgroundColor', [0.2 0.6 0.8], ...
+                'ButtonPushedFcn', createCallbackFcn(app, @loadObjImage, true));
+            app.DrawMaskButton = uibutton(app.PhasePanel, 'push', ...
+                'Text', '🎯 绘制掩膜', ...
+                'Position', [startX + 2*(buttonWidth + spacing), 120, buttonWidth, buttonHeight], ...
+                buttonStyle{:}, ...
+                'BackgroundColor', [0.9 0.6 0.2], ...
+                'ButtonPushedFcn', createCallbackFcn(app, @drawMask, true));
+            
+            app.ProcessButton = uibutton(app.PhasePanel, 'push', ...
+                'Text', '⚡ 相位求解', ...
+                'Position', [startX + 3*(buttonWidth + spacing), 120, buttonWidth, buttonHeight], ...
+                buttonStyle{:}, ...
+                'BackgroundColor', [0.3 0.7 0.3], ...
+                'ButtonPushedFcn', createCallbackFcn(app, @processImages, true));
+            
+            app.BatchProcessButton = uibutton(app.PhasePanel, 'push', ...
+                'Text', '📦 批量处理', ...
+                'Position', [startX + 4*(buttonWidth + spacing), 120, buttonWidth, buttonHeight], ...
+                buttonStyle{:}, ...
+                'BackgroundColor', [0.6 0.4 0.8], ...
+                'ButtonPushedFcn', createCallbackFcn(app, @batchProcessImages, true));
+            app.SaveResultsButton = uibutton(app.PhasePanel, 'push', ...
+                'Text', '💾 保存结果', ...
+                'Position', [startX + 5*(buttonWidth + spacing), 120, buttonWidth, buttonHeight], ...
+                buttonStyle{:}, ...
+                'BackgroundColor', [0.8 0.4 0.4], ...
+                'ButtonPushedFcn', createCallbackFcn(app, @saveResults, true));
+            
+            % 在相位分析面板中添加状态指示灯
+            app.PhaseProcessingLamp = uilamp(app.PhasePanel, ...
+                'Position',[startX + 2*(buttonWidth + spacing)+150, 50, buttonWidth, buttonHeight], ...
+                'Color', [0.8 0.8 0.8]); 
+            
+            % 创建图像显示区域
+            displayPanel = uipanel(app.PhaseTab, ...
+                'Title', '图像显示区域', ...
+                'Position', [20 40 1340 430], ...
+                'BackgroundColor', [1 1 1], ...
+                'FontSize', 11, ...
+                'FontWeight', 'bold');
+            
+            axWidth = 380;
+            axHeight = 350;
+            spacingX = 40;
+            totalWidth = 3*axWidth + 2*spacingX;
+            startX = (displayPanel.Position(3) - totalWidth)/2;
+            
+            % 创建坐标轴
+            app.RefImageAxes = uiaxes(displayPanel, ...
+                'Position', [startX, 40, axWidth, axHeight], ...
+                'Box', 'on', ...
+                'XTick', [], ...
+                'YTick', []);
+            title(app.RefImageAxes, '参考图', 'FontSize', 12, 'FontWeight', 'bold');
+            
+            app.ObjImageAxes = uiaxes(displayPanel, ...
+                'Position', [startX + axWidth + spacingX, 40, axWidth, axHeight], ...
+                'Box', 'on', ...
+                'XTick', [], ...
+                'YTick', []);
+            title(app.ObjImageAxes, '样品图', 'FontSize', 12, 'FontWeight', 'bold');
+            
+            app.ResultAxes = uiaxes(displayPanel, ...
+                'Position', [startX + 2*(axWidth + spacingX), 40, axWidth, axHeight], ...
+                'Box', 'on', ...
+                'XTick', [], ...
+                'YTick', []);
+            title(app.ResultAxes, '相位差结果', 'FontSize', 12, 'FontWeight', 'bold');
+        end
+        
+        % 创建全息再现页的组件
+        function createReconTabComponents(app)
+            % 左侧参数面板
+            app.ParamPanel = uipanel(app.ReconTab, ...
+                'Title', '📋 再现参数设置', ...
+                'Position', [20 440 400 350], ...
+                'BackgroundColor', [0.95 0.97 1], ...
+                'FontSize', 12, ...
+                'FontWeight', 'bold');
+            
+            % 在参数面板中添加再现处理状态指示灯
+            app.ReconProcessingLamp = uilamp(app.ParamPanel, ...
+                'Position', [300, 180, 50, 50], ...
+                'Color', [0.8 0.8 0.8]); % 初始灰色
+            
+            % 参数标签和编辑框
+            labelWidth = 120;
+            editWidth = 100;
+            height = 30;
+            startX = 20;
+            yStart = 280;
+            spacing = 35;
+            
+            % 修改参数控件，允许负数距离
+            createParamControl(app, '激光波长 (nm):', app.WavelengthEdit, 632.8, [100 2000], yStart);
+            createParamControl(app, '像素尺寸 (μm):', app.PixelSizeEdit, 3.45, [0.1 100], yStart - spacing);
+            createParamControl(app, '放大倍数:', app.MagnificationEdit, 1.0, [0.1 50], yStart - 2*spacing);
+            
+            % 修改距离参数，允许负数
+            createParamControl(app, '最小距离 (mm):', app.MinDistEdit, -10, [-1000 1000], yStart - 3*spacing); % 允许负数
+            createParamControl(app, '最大距离 (mm):', app.MaxDistEdit, 50, [-1000 1000], yStart - 4*spacing); % 允许负数
+            createParamControl(app, '步长 (mm):', app.StepEdit, 1, [0.01 100], yStart - 5*spacing);
+            
+            % 再现按钮
+            app.ReconButton = uibutton(app.ParamPanel, 'push', ...
+                'Text', '🚀 开始再现', ...
+                'Position', [100 20 200 45], ...
+                'FontSize', 14, ...
+                'FontWeight', 'bold', ...
+                'FontColor', [1 1 1], ...
+                'BackgroundColor', [0.2 0.7 0.3], ...
+                'ButtonPushedFcn', createCallbackFcn(app, @reconHologram, true));
+            
+             % 右侧显示面板
+            app.ReconPanel = uipanel(app.ReconTab, ...
+                'Title', '📺 再现结果显示', ...
+                'Position', [440 40 900 750], ...
+                'BackgroundColor', [1 1 1], ...
+                'FontSize', 12, ...
+                'FontWeight', 'bold');
+            
+            % 图像显示坐标轴 - 调整布局为三列
+            axWidth = 250;
+            axHeight = 250;
+            spacingX = 30;
+            spacingY = 20;
+            startX = 30;
+            startY = 400;
+            
+            % 第一列：再现全息图像
+            app.ReconAxes = uiaxes(app.ReconPanel, ...
+                'Position', [startX, startY, axWidth, axHeight]);
+            title(app.ReconAxes, '再现全息图像', 'FontSize', 11, 'FontWeight', 'bold');
+            
+            % 第二列：再现相位图像
+            app.ReconPhaseSolvedAxes = uiaxes(app.ReconPanel, ...
+                'Position', [startX + axWidth + spacingX, startY, axWidth, axHeight]);
+            title(app.ReconPhaseSolvedAxes, '再现相位图像', 'FontSize', 11, 'FontWeight', 'bold');
+            
+            % 第三列：相位图预览
+            app.PhasePreviewAxes = uiaxes(app.ReconPanel, ...
+                'Position', [startX + 2*(axWidth + spacingX), startY, axWidth, axHeight]);
+            title(app.PhasePreviewAxes, '相位图预览', 'FontSize', 11, 'FontWeight', 'bold');
+            
+            % 新增：相位图保存控制面板
+            app.SavePhasePanel = uipanel(app.ReconPanel, ...
+                'Title', '💾 相位图保存', ...
+                'Position', [startX, 120, 3*axWidth + 2*spacingX, 200], ...
+                'BackgroundColor', [0.97 0.98 1], ...
+                'FontSize', 11, ...
+                'FontWeight', 'bold');
+            
+            % 层选择标签和下拉菜单
+            uilabel(app.SavePhasePanel, ...
+                'Text', '选择层:', ...
+                'Position', [20 140, 60, 25], ...
+                'FontSize', 11, ...
+                'FontWeight', 'bold', ...
+                'HorizontalAlignment', 'left');
+            
+            app.PhaseLayerDropDown = uidropdown(app.SavePhasePanel, ...
+                'Items', {'无数据'}, ...
+                'Position', [90 140, 200, 25], ...
+                'FontSize', 10, ...
+                'Enable', 'off', ...
+                'ValueChangedFcn', createCallbackFcn(app, @phaseLayerSelected, true));
+            
+            % 保存按钮
+            app.SavePhaseButton = uibutton(app.SavePhasePanel, ...
+                'Text', '💾 保存当前相位图', ...
+                'Position', [310 135, 150, 35], ...
+                'FontSize', 11, ...
+                'FontWeight', 'bold', ...
+                'FontColor', [1 1 1], ...
+                'BackgroundColor', [0.2 0.6 0.8], ...
+                'Enable', 'off', ...
+                'ButtonPushedFcn', createCallbackFcn(app, @saveSpecificPhase, true));
+            
+            % 说明文本
+            infoText = ['使用说明:\n' ...
+                       '• 下拉菜单选择要保存的相位图层\n' ...
+                       '• 预览区域显示选中的相位图\n' ...
+                       '• 点击按钮保存当前显示的相位图\n' ...
+                       '• 支持TIFF/PNG/BMP/MAT格式'];
+            
+            uilabel(app.SavePhasePanel, ...
+                'Text', sprintf(infoText), ...
+                'Position', [20 20, 440, 100], ...
+                'FontSize', 9, ...
+                'VerticalAlignment', 'top', ...
+                'BackgroundColor', [0.97 0.98 1]);
+            
+            % 控制面板
+            app.ControlPanel = uipanel(app.ReconTab, ...
+                'Title', '🎛️ 距离控制', ...
+                'Position', [20 50 400 380], ...
+                'BackgroundColor', [0.97 0.97 0.99], ...
+                'FontSize', 12, ...
+                'FontWeight', 'bold');
+            
+            % 距离滑块
+            app.DistanceSlider = uislider(app.ControlPanel, ...
+                'Position', [50 280, 300, 3], ...
+                'Limits', [0 100], ...
+                'ValueChangedFcn', createCallbackFcn(app, @sliderMoved, true));
+            
+            % 距离标签
+            app.DistanceLabel = uilabel(app.ControlPanel, ...
+                'Position', [50 200, 300, 40], ...
+                'Text', '再现距离: 0.00 mm | 放大: 1.00 | 层: 0/0', ...
+                'FontSize', 12, ...
+                'FontWeight', 'bold', ...
+                'HorizontalAlignment', 'center', ...
+                'BackgroundColor', [0.9 0.95 1]);
+            
+            % 添加说明文本
+            infoText = ['使用说明:\n' ...
+                       '1. 设置再现参数\n' ...
+                       '2. 点击"开始再现"按钮\n' ...
+                       '3. 使用滑块查看不同距离的结果\n' ...
+                       '4. 保存感兴趣的再现结果'];
+            
+            uilabel(app.ControlPanel, ...
+                'Text', sprintf(infoText), ...
+                'Position', [30 80, 340 120], ...
+                'FontSize', 10, ...
+                'VerticalAlignment', 'top', ...
+                'BackgroundColor', [1 1 0.95]);
+        end
+        
+        % 创建参数控件的辅助函数
+        function createParamControl(app, labelText, ~, defaultValue, limits, yPos)
+            startX = 20;
+            labelWidth = 120;
+            editWidth = 100;
+            height = 30;
+            
+            uilabel(app.ParamPanel, ...
+                'Text', labelText, ...
+                'Position', [startX, yPos, labelWidth, height], ...
+                'FontSize', 11, ...
+                'HorizontalAlignment', 'right', ...
+                'BackgroundColor', [0.95 0.97 1]);
+            
+            % 根据参数类型创建相应的控件
+            switch labelText
+                case '激光波长 (nm):'
+                    app.WavelengthEdit = uieditfield(app.ParamPanel, 'numeric', ...
+                        'Value', defaultValue, ...
+                        'Limits', limits, ...
+                        'Position', [startX + labelWidth + 10, yPos, editWidth, height], ...
+                        'FontSize', 11);
+                case '像素尺寸 (μm):'
+                    app.PixelSizeEdit = uieditfield(app.ParamPanel, 'numeric', ...
+                        'Value', defaultValue, ...
+                        'Limits', limits, ...
+                        'Position', [startX + labelWidth + 10, yPos, editWidth, height], ...
+                        'FontSize', 11);
+                case '放大倍数:'
+                    app.MagnificationEdit = uieditfield(app.ParamPanel, 'numeric', ...
+                        'Value', defaultValue, ...
+                        'Limits', limits, ...
+                        'Position', [startX + labelWidth + 10, yPos, editWidth, height], ...
+                        'FontSize', 11);
+                case '最小距离 (mm):'
+                    app.MinDistEdit = uieditfield(app.ParamPanel, 'numeric', ...
+                        'Value', defaultValue, ...
+                        'Limits', limits, ... % 允许负数
+                        'Position', [startX + labelWidth + 10, yPos, editWidth, height], ...
+                        'FontSize', 11);
+                case '最大距离 (mm):'
+                    app.MaxDistEdit = uieditfield(app.ParamPanel, 'numeric', ...
+                        'Value', defaultValue, ...
+                        'Limits', limits, ... % 允许负数
+                        'Position', [startX + labelWidth + 10, yPos, editWidth, height], ...
+                        'FontSize', 11);
+                case '步长 (mm):'
+                    app.StepEdit = uieditfield(app.ParamPanel, 'numeric', ...
+                        'Value', defaultValue, ...
+                        'Limits', limits, ...
+                        'Position', [startX + labelWidth + 10, yPos, editWidth, height], ...
+                        'FontSize', 11);
+            end
+        end
+        % 创建相位解包裹页的组件
+        function createUnwrapTabComponents(app)
+            % Left control panel 
+            app.UnwrapControlPanel = uipanel(app.UnwrapTab, ...
+                'Title', '⚙️ 解包裹控制面板', ...
+                'Position', [20 50 350 740], ...
+                'BackgroundColor', [0.97 0.97 0.99], ...
+                'FontSize', 12, ...
+                'FontWeight', 'bold');
+            
+            % Processing mode selection using button group
+            modePanel = uibuttongroup(app.UnwrapControlPanel, ...
+                'Title', '📁 处理模式', ...
+                'Position', [20 630, 310, 70], ...
+                'BackgroundColor', [0.95 0.95 0.98], ...
+                'FontSize', 11, ...
+                'SelectionChangedFcn', @(src,event) app.unwrapModeChanged(event)); 
+            
+            app.UnwrapSingleRadio = uiradiobutton(modePanel, ...
+                'Text', '🖼️ 单文件处理', ...
+                'Position', [20 20, 120, 25], ...
+                'FontSize', 11, ...
+                'FontWeight', 'bold', ...
+                'Value', true);
+            
+            app.UnwrapBatchRadio = uiradiobutton(modePanel, ...
+                'Text', '📂 批量处理', ...
+                'Position', [160 20, 100, 25], ...
+                'FontSize', 11, ...
+                'FontWeight', 'bold');
+            
+            % Parameter settings area 
+            paramPanel = uipanel(app.UnwrapControlPanel, ...
+                'Title', '🎛️ 处理参数', ...
+                'Position', [20 440, 310, 180], ...
+                'BackgroundColor', [0.95 0.95 0.98], ...
+                'FontSize', 11);
+            
+            % Modified checkbox without BackgroundColor property 
+            app.UnwrapSmoothingCheck = uicheckbox(paramPanel, ...
+                'Text', '✅ 应用高斯平滑', ...
+                'Position', [20 130, 150, 25], ...
+                'FontSize', 11, ...
+                'FontWeight', 'bold', ...
+                'Value', true);
+            
+            uilabel(paramPanel, ...
+                'Text', '平滑强度:', ...
+                'Position', [20 95, 80, 20], ...
+                'FontSize', 10, ...
+                'FontWeight', 'bold', ...
+                'BackgroundColor', [0.95 0.95 0.98]);
+            
+            app.UnwrapSigmaSlider = uislider(paramPanel, ...
+                'Position', [100 100, 150, 3], ...
+                'Limits', [0.1, 3], ...
+                'Value', 1);
+            
+            app.UnwrapSigmaText = uilabel(paramPanel, ...
+                'Text', '1.0', ...
+                'Position', [260 95, 30, 20], ...
+                'FontSize', 10, ...
+                'FontWeight', 'bold', ...
+                'HorizontalAlignment', 'center', ...
+                'BackgroundColor', [0.95 0.95 0.98]);
+            
+            app.UnwrapSigmaSlider.ValueChangedFcn = createCallbackFcn(app, @(src,~) set(app.UnwrapSigmaText, 'Text', sprintf('%.1f', src.Value)), true);
+            
+            uilabel(paramPanel, ...
+                'Text', '解包裹算法:', ...
+                'Position', [20 30, 100, 20], ...
+                'FontSize', 10, ...
+                'FontWeight', 'bold', ...
+                'BackgroundColor', [0.95 0.95 0.98]);
+            
+            app.UnwrapAlgorithmDropDown = uidropdown(paramPanel, ...
+                'Items', {'DCT算法', 'Goldstein算法', '可靠度排序算法'}, ... % 添加新选项
+                'Position', [100 30, 150, 25], ...
+                'FontSize', 10, ...
+                'Value', 'DCT算法');
+            
+            % Operation buttons
+            buttonPanel = uipanel(app.UnwrapControlPanel, ...
+                'Title', '🎮 操作控制', ...
+                'Position', [20 140, 310, 180], ... % 增加高度以容纳新按钮
+                'BackgroundColor', [0.95 0.95 0.98], ...
+                'FontSize', 11);
+            
+            % 文件选择按钮
+            app.UnwrapSelectButton = uibutton(buttonPanel, ...
+                'Text', '📁 选择文件', ...
+                'Position', [30 95, 250, 35], ...
+                'FontSize', 12, ...
+                'FontWeight', 'bold', ...
+                'FontColor', [1 1 1], ...
+                'BackgroundColor', [0.2 0.6 0.8], ...
+                'ButtonPushedFcn', createCallbackFcn(app, @selectUnwrapFiles, true));
+            
+            % 处理按钮
+            app.UnwrapProcessButton = uibutton(buttonPanel, ...
+                'Text', '⚡ 开始处理', ...
+                'Position', [30 50, 250, 35], ...
+                'FontSize', 12, ...
+                'FontWeight', 'bold', ...
+                'FontColor', [1 1 1], ...
+                'BackgroundColor', [0.3 0.7 0.3], ...
+                'ButtonPushedFcn', createCallbackFcn(app, @processUnwrapFiles, true));
+            
+            % 新增：取反显示按钮
+            app.InvertPhaseButton = uibutton(buttonPanel, ...
+                'Text', '🔄 取反显示', ...
+                'Position', [30 05, 250, 35], ...
+                'FontSize', 12, ...
+                'FontWeight', 'bold', ...
+                'FontColor', [1 1 1], ...
+                'BackgroundColor', [0.6 0.4 0.8], ... % 紫色按钮
+                'ButtonPushedFcn', createCallbackFcn(app, @invertPhaseDisplay, true));
+            
+            % 更新状态显示面板 
+            statusPanel = uipanel(app.UnwrapControlPanel, ...
+                'Title', '📊 处理状态', ...
+                'Position', [20 5, 310, 120], ...
+                'BackgroundColor', [0.95 0.95 0.98], ...
+                'FontSize', 11);
+             
+            % 添加处理状态指示灯
+            app.UnwrapProcessingLamp = uilamp(statusPanel, ...
+                'Position', [130 45, 50, 50], ...
+                'Color', [0.8 0.8 0.8]); % 初始灰色 
+             
+            app.UnwrapStatusLabel = uilabel(statusPanel, ...
+                'Text', '就绪 - 请选择文件开始处理', ...
+                'Position', [20 5, 270, 40], ...
+                'FontSize', 10, ...
+                'FontWeight', 'bold', ...
+                'HorizontalAlignment', 'center', ...
+                'VerticalAlignment', 'center', ...
+                'BackgroundColor', [0.9 0.95 1], ...
+                'WordWrap', 'on');
+                
+            % 在参数设置区域添加滤波控制
+            filterPanel = uipanel(app.UnwrapControlPanel, ...
+                'Title', '🔧 相位滤波设置', ...
+                'Position', [20 280, 310, 150], ...
+                'BackgroundColor', [0.95 0.95 0.98], ...
+                'FontSize', 11);
+            
+            app.ApplyFilterCheck = uicheckbox(filterPanel, ...
+                'Text', '✅ 应用正余弦滤波', ...
+                'Position', [20 100, 150, 25], ...
+                'FontSize', 11, ...
+                'FontWeight', 'bold', ...
+                'Value', false);
+            
+            uilabel(filterPanel, ...
+                'Text', '迭代次数:', ...
+                'Position', [20 70, 80, 20], ...
+                'FontSize', 10, ...
+                'FontWeight', 'bold');
+            
+            app.FilterIterationsEdit = uieditfield(filterPanel, 'numeric', ...
+                'Value', 10, ...
+                'Limits', [1 100], ...
+                'Position', [120 70, 60, 25], ...
+                'FontSize', 10);
+            
+            uilabel(filterPanel, ...
+                'Text', '滤波器大小(奇数):', ...
+                'Position', [20 40, 100, 20], ...
+                'FontSize', 10, ...
+                'FontWeight', 'bold');
+            
+            app.FilterSizeEdit = uieditfield(filterPanel, 'numeric', ...
+                'Value', 3, ...
+                'Limits', [1 15], ...
+                'RoundFractionalValues', 'on', ...
+                'Position', [120 40, 60, 25], ...
+                'FontSize', 10);
+            
+            % 修复滤波按钮回调函数
+            app.FilterButton = uibutton(filterPanel, ...
+                'Text', '⚡ 应用滤波', ...
+                'Position', [200 40 100 55], ...
+                'FontSize', 11, ...
+                'FontWeight', 'bold', ...
+                'ButtonPushedFcn', createCallbackFcn(app, @applyFilter, true));  % 修正这一行
+         
+            % Right image display panel 
+            app.UnwrapDisplayPanel = uipanel(app.UnwrapTab, ...
+                'Title', '🖼️ 图像显示区域', ...
+                'Position', [390 50 960 700], ...
+                'BackgroundColor', [1 1 1], ...
+                'FontSize', 12, ...
+                'FontWeight', 'bold');
+        
+            % Create image display axes
+            axWidth = 420;
+            axHeight = 300;
+            spacingX = 40;
+            spacingY = 30;
+            startX = 40;
+            startY = 330;
+            
+            app.UnwrapOriginalAxes = uiaxes(app.UnwrapDisplayPanel, ...
+                'Position', [startX, startY, axWidth, axHeight]);
+            title(app.UnwrapOriginalAxes, '原始图像', 'FontSize', 11, 'FontWeight', 'bold');
+            
+            app.UnwrapGrayAxes = uiaxes(app.UnwrapDisplayPanel, ...
+                'Position', [startX + axWidth + spacingX, startY, axWidth, axHeight]);
+            title(app.UnwrapGrayAxes, '灰度图像', 'FontSize', 11, 'FontWeight', 'bold');
+            
+            app.UnwrapUnwrappedAxes = uiaxes(app.UnwrapDisplayPanel, ...
+                'Position', [startX, startY - axHeight - spacingY, axWidth, axHeight]);
+            title(app.UnwrapUnwrappedAxes, '解包裹相位', 'FontSize', 11, 'FontWeight', 'bold');
+            
+            app.UnwrapResultAxes = uiaxes(app.UnwrapDisplayPanel, ...
+                'Position', [startX + axWidth + spacingX, startY - axHeight - spacingY, axWidth, axHeight]);
+            title(app.UnwrapResultAxes, '3D显示结果', 'FontSize', 11, 'FontWeight', 'bold');
+            
+            % Initialize unwrapping parameters
+            app.unwrap_mode  = 'single';
+            app.unwrap_apply_smoothing  = true;
+            app.unwrap_sigma  = 1;
+            app.unwrap_algorithm  = 1;
+            app.unwrap_files  = [];
+            app.unwrap_current_file  = 1;
+            app.unwrap_num_files  = 0;
+            app.isPhaseInverted = false; % 初始化取反状态
+        end
+        function updatePhaseLayerDropdown(app)
+            if ~isempty(app.recon_phase_solved_stack)
+                num_layers = size(app.recon_phase_solved_stack, 3);
+                if num_layers > 0
+                    % 生成层选项
+                    layer_options = arrayfun(@(x) sprintf('层 %d (%.2f mm)', x, ...
+                        (app.MinDistEdit.Value + (x-1)*app.StepEdit.Value)), ...
+                        1:num_layers, 'UniformOutput', false);
+                    
+                    app.PhaseLayerDropDown.Items = layer_options;
+                    app.PhaseLayerDropDown.Value = layer_options{app.CurrentPhaseLayer};
+                    app.PhaseLayerDropDown.Enable = 'on';
+                    app.SavePhaseButton.Enable = 'on';
+                else
+                    app.PhaseLayerDropDown.Items = {'无数据'};
+                    app.PhaseLayerDropDown.Enable = 'off';
+                    app.SavePhaseButton.Enable = 'off';
+                end
+            else
+                app.PhaseLayerDropDown.Items = {'无数据'};
+                app.PhaseLayerDropDown.Enable = 'off';
+                app.SavePhaseButton.Enable = 'off';
+            end
+        end
+        % 新增：相位图层选择回调
+        function phaseLayerSelected(app, ~, ~)
+            selected_layer = app.PhaseLayerDropDown.Value;
+            if ~strcmp(selected_layer, '无数据')
+                % 从选项文本中提取层号
+                layer_str = regexp(selected_layer, '层 (\d+)', 'tokens');
+                if ~isempty(layer_str)
+                    app.CurrentPhaseLayer = str2double(layer_str{1}{1});
+                    app.updatePhasePreview();
+                end
+            end
+        end
+        function updatePhasePreview(app)
+                if ~isempty(app.recon_phase_solved_stack) && ...
+                   app.CurrentPhaseLayer <= size(app.recon_phase_solved_stack, 3)
+                    
+                    phase_img = app.recon_phase_solved_stack(:,:,app.CurrentPhaseLayer);
+                    
+                    % 显示相位图
+                    imshow(phase_img, [-pi pi], 'Parent', app.PhasePreviewAxes);
+                    
+                    % 计算当前层对应的实际距离
+                    current_distance = app.MinDistEdit.Value + (app.CurrentPhaseLayer - 1) * app.StepEdit.Value;
+                    
+                    title(app.PhasePreviewAxes, ...
+                        sprintf('相位图预览\n距离: %.2f mm | 层: %d/%d', ...
+                        current_distance, app.CurrentPhaseLayer, size(app.recon_phase_solved_stack)), ...
+                        'FontSize', 10, 'FontWeight', 'bold');
+                    
+                    % % 添加颜色条
+                    % colormap(app.PhasePreviewAxes, 'jet');
+                    % colorbar(app.PhasePreviewAxes);
+                else
+                    cla(app.PhasePreviewAxes);
+                    title(app.PhasePreviewAxes, '相位图预览\n无数据', 'FontSize', 10, 'FontWeight', 'bold');
+                end
+            end
+        % 新增：保存特定相位图
+        function saveSpecificPhase(app, ~, ~)
+            if isempty(app.recon_phase_solved_stack)
+                errordlg('没有可保存的相位数据。请先进行全息再现。', '错误');
+                return;
+            end
+            
+            if app.CurrentPhaseLayer > size(app.recon_phase_solved_stack, 3)
+                errordlg('选择的层号无效。', '错误');
+                return;
+            end
+            
+            % 计算当前层对应的实际距离
+            current_distance = app.MinDistEdit.Value + (app.CurrentPhaseLayer - 1) * app.StepEdit.Value;
+            
+            % 选择保存路径和文件名
+            default_filename = sprintf('phase_layer_%d_distance_%.2fmm', ...
+                app.CurrentPhaseLayer, current_distance);
+            
+            [file, path, filterindex] = uiputfile(...
+                {'*.tif', 'TIFF图像 (*.tif)'; 
+                 '*.png', 'PNG图像 (*.png)';
+                 '*.bmp', 'BMP图像 (*.bmp)';
+                 '*.mat', 'MAT文件 (*.mat)'}, ...
+                '保存相位图', default_filename);
+            
+            if isequal(file, 0); return; end 
+            
+            fullFileName = fullfile(path, file);
+            [~, ~, ext] = fileparts(fullFileName);
+            
+            try
+                % 获取当前层的相位数据
+                phase_data = app.recon_phase_solved_stack(:,:,app.CurrentPhaseLayer);
+                
+                switch lower(ext)
+                    case '.mat'
+                        % 保存为MAT文件，包含元数据
+                        phase_result = struct();
+                        phase_result.phase_data = phase_data;
+                        phase_result.distance_mm = current_distance;
+                        phase_result.layer_index = app.CurrentPhaseLayer;
+                        phase_result.total_layers = size(app.recon_phase_solved_stack, 3);
+                        phase_result.lambda_nm = app.WavelengthEdit.Value;
+                        phase_result.pixel_size_um = app.PixelSizeEdit.Value;
+                        phase_result.magnification = app.MagnificationEdit.Value;
+                        phase_result.timestamp = datetime('now');
+                        
+                        save(fullFileName, '-struct', 'phase_result');
+                        app.StatusLabel.Text = sprintf('相位图已保存为MAT文件 (层 %d)', app.CurrentPhaseLayer);
+                        
+                    case {'.tif', '.png', '.bmp'}
+                        % 保存为图像文件
+                        if strcmp(ext, '.tif')
+                            % TIFF格式保存原始浮点数据
+                            imwrite(phase_data, fullFileName);
+                        else
+                            % PNG和BMP格式保存为8位图像
+                            normalized_phase = (phase_data + pi) / (2 * pi); % 归一化到 [0,1]
+                            imwrite(im2uint8(normalized_phase), fullFileName);
+                        end
+                        app.StatusLabel.Text = sprintf('相位图已保存为图像文件 (层 %d)', app.CurrentPhaseLayer);
+                        
+                    otherwise
+                        errordlg('不支持的文件格式', '错误');
+                end
+                
+            catch ME
+                errordlg(sprintf('保存相位图时出错: %s', ME.message), '错误');
+                app.StatusLabel.Text = '保存失败';
+            end
+        end
+    end
+    methods (Static, Access = private)
+        function icon = localCreateCircleIcon()
+            % 创建圆形图标 
+            icon = zeros(16,16,3);
+            [x,y] = meshgrid(1:16);
+            center = 8;
+            radius = 6;
+            icon(:,:,1) = sqrt((x-center).^2 + (y-center).^2) <= radius;
+            icon(:,:,2:3) = 0;
+            icon = double(icon);
+        end 
+        
+        function icon = localCreateEllipseIcon()
+            % 创建椭圆图标 
+            icon = zeros(16,16,3);
+            [x,y] = meshgrid(1:16);
+            center = [8,8];
+            radii = [6,4];
+            icon(:,:,1) = ((x-center(1)).^2/radii(1)^2 + (y-center(2)).^2/radii(2)^2) <= 1;
+            icon(:,:,2:3) = 0;
+            icon = double(icon);
+        end 
+        
+        function icon = localCreatePolygonIcon()
+            % 创建多边形图标 
+            icon = zeros(16,16,3);
+            x = [4,12,8,4];
+            y = [4,4,12,4];
+            mask = poly2mask(x,y,16,16);
+            icon(:,:,1) = mask;
+            icon(:,:,2:3) = 0;
+            icon = double(icon);
+        end 
+        
+        function icon = localCreateRectIcon()
+            % 创建矩形图标 
+            icon = zeros(16,16,3);
+            icon(4:12,4:12,1) = 1;
+            icon(:,:,2:3) = 0;
+            icon = double(icon);
+        end 
+    end 
+    methods (Access = public)
+        % 构造函数
+        function app = holography
+            createComponents(app);
+            movegui(app.UIFigure, 'center');
+        
+            % 保险：确保所有组件已创建
+            if isempty(app.ReconProcessingLamp)
+                createReconTabComponents(app);
+            end
+        
+            % 初始化字段
+            app.unwrap_files   = [];
+            app.unwrap_mode    = 'single';
+            app.CurrentPhaseLayer = 1;
+            app.isPhaseInverted = false; % 初始化取反状态
+        end
+    end
+end
