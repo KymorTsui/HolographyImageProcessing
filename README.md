@@ -1,5 +1,29 @@
+详情可看Wiki页面
 # HolographyImageProcessing
 A complete set of interface-based hologram processing programs, including phase retrieval, holographic reconstruction, and phase unwrapping.
+
+I. Hologram Calculation Interface
+
+Load the reference hologram, i.e., the blank image without the measured object.
+Load the hologram of the measured object.
+A mask can then be selected. Based on the Fourier transform method, the signal is decomposed into low and high frequency components: the low-frequency components (background and noise) are shifted to the center, while the high-frequency components, which are generally centrosymmetric about the origin, contain the required phase information.
+In addition to single processing, batch processing is supported. It is typically applied to holograms continuously acquired under dynamic collection, yielding a series of phase result images. Batch saving is also available.
+
+II. Holographic Reconstruction Function
+
+This interface realizes the most prominent feature of holography—holographic reconstruction. The complete information of the measured object can be obtained from a single exposure, which is the origin of the term “holography”.
+This function is mainly implemented based on the angular spectrum method. The reconstructed image obtained by this method is not limited by pixel size, and achieves a balanced speed: although not the fastest, it is the most efficient.
+Parameters such as laser wavelength and reconstruction step size can be set. The reconstructed images at different step sizes can be previewed, and the corresponding images can be saved as needed.
+
+III. Phase Map Processing Function
+
+The phase map obtained by calculation is a wrapped phase. Due to the nature of the calculation formula, the results are constrained within the range of −π to π.
+Therefore, this interface is mainly designed for phase unwrapping to restore the true phase.
+Three main methods are provided: DCT method, Goldstein method, and reliability-ordered method. Among them, the DCT method is the most commonly used, as it provides better performance for processing discontinuity points.
+After restoring the wrapped phase to the true phase, 3D display of the result is supported, allowing straightforward observation of the 3D topography of the measured object.
+
+
+
 一、全息图计算功能界面
   1：加载参考全息图，即没有被测物时的空白图像；
   2：载入被测物的全息图；
